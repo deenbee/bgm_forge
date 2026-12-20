@@ -40,6 +40,18 @@
 
 Put your audio files in the `sound/` folder of the game. The sound bank and the per-game session are stored there too. Backups are written to `backups/<game_id>/` next to the application.
 
+## Antivirus warnings
+
+The executable is not digitally signed, so some antivirus programs (Avast, for example) may block or sandbox a new release. A typical symptom is the message `Failed to start embedded python interpreter!`.
+
+Each release includes a `.sha256` file. Check that your download matches it:
+
+```powershell
+Get-FileHash .\bgm_forge_<version>_win64.exe
+```
+
+If it matches, you can add an exception for that file in your antivirus and report the false positive to its vendor. If you prefer not to, run BGM Forge from source.
+
 ## Run from source
 
 Requires Windows and Python 3.13.
