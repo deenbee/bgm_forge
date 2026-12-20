@@ -1,0 +1,26 @@
+name: Windows release
+on:
+  push:
+    tags: ["bgm*"]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -r requirements.txt pyinstaller==6.12.0 "setuptools<81"
+      - run: pyinstaller --noconfirm main.spec
+      - name: Publish release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#bgm}"
+          exe="bgm_forge_${version}_win64.exe"
+          mv dist/main.exe "$exe"
+          sha256sum "$exe" > "$exe.sha256"
+          gh release create "$GITHUB_REF_NAME" "$exe" "$exe.sha256" --title "BGM Forge $version (Windows)" --generate-notes

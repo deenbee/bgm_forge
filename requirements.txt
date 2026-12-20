@@ -1,0 +1,6 @@
+pygame==2.6.1
+mutagen==1.48.1
+pillow==11.1.0
+numpy==2.2.4
+soundfile==0.13.1
+matplotlib==3.10.1

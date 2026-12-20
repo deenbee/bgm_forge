@@ -1,0 +1,47 @@
+# BGM Forge
+
+[English](README.md)
+
+**BGM Forge** es una aplicación de Windows, gratuita y de código abierto, para editar la música, el sonido y el roster de juegos M.U.G.E.N e IKEMEN GO. Interfaz en español, inglés, portugués y ruso.
+
+**[Descargar la última versión para Windows](https://github.com/deenbee/bgm_forge/releases/latest)** — un solo `.exe`, sin instalación.
+
+![Lista de stages](screenshot/1-stages.png)
+
+## Pestañas
+
+| Pestaña | Para qué sirve |
+|---------|----------------|
+| **Lista de stages** | Escanea los stages y cambia música, volumen y loop en varios a la vez |
+| **Música del sistema** | Edita los slots de música y efectos de menú de `system.def` |
+| **Banco de sonidos** | Biblioteca de audio con grupos, escucha previa, metadatos y editor de loop |
+| **Import Stages** | Copia stages (`.def`, `.sff` y audio) desde otra carpeta M.U.G.E.N |
+| **Mugen-Hook** | Configura `mugenhook.ini` y `cfg/soundAnn.dat` |
+| **Stage Manager** | Asigna stages a personajes y gestiona ExtraStages |
+| **Character Manager** | Edita el roster de `select.def`, variaciones y retratos animados |
+| **Character Select** | Editor visual de la rejilla de selección |
+| **Grid Config** | Edita `[Select Info]` de `system.def` |
+
+Las capturas de cada pestaña están en el [README en inglés](README.md#screenshots).
+
+## Inicio rápido
+
+1. Descarga `bgm_forge_<versión>_win64.exe` y ejecútalo.
+2. Pulsa **Examinar** junto a la raíz MUGEN y elige la carpeta del juego.
+3. Pulsa **Auto** para detectar stages y archivos de configuración.
+4. Usa las pestañas para editar.
+
+Coloca los audios en la carpeta `sound/` del juego. Los backups se guardan en `backups/<game_id>/` junto a la aplicación.
+
+## Ejecutar desde el código
+
+Requiere Windows y Python 3.13.
+
+```powershell
+pip install -r requirements.txt
+python main.py
+```
+
+## Licencia
+
+Copyright (C) 2026 dnbstartrek. Software libre bajo la [GNU GPL v3.0](LICENSE) o posterior, sin garantía.

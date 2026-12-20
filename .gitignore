@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.pyc
+build/
+dist/
+backups/
+*.log
+*.bak
+desktop.ini
+# datos locales del usuario
+session.json
+settings.json
+bank.json

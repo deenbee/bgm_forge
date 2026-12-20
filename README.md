@@ -1,57 +1,71 @@
 # BGM Forge
 
-**BGM Forge** is a freeware Windows desktop application for editing music and sound configurations in M.U.G.E.N game engines. It scans stages, manages a sound bank, edits system.def, and configures Mugen-Hook addon files — all from a multi-tabbed GUI with full language support (ES/EN/PT/RU).
+[Español](README.es.md)
 
-## Features
+**BGM Forge** is a free, open source Windows application for editing the music, sound and roster configuration of M.U.G.E.N and IKEMEN GO games. Interface available in Español, English, Português and Русский.
 
-- **Stage Music Editor** — scan `stages/`, edit bgmusic, volume, loop points for one or multiple stages at once. Smart rewriting only modifies what changed. Creates `[Music]` block if missing.
-- **select.def Cross-Reference** — auto-detects which stages are enabled/disabled in your roster.
-- **Common1 Detection** — auto-scans `data/mkp/common1.cns` for programmed stage transitions (marked in red).
-- **System Music Editor** — edit system.def slots (title, select, vs, victory): BGM path, volume, loop, plus sound effect parameters (cursor.move.snd, etc.) per section.
-- **Mugen-Hook Configurator** — edit mugenhook.ini settings with boolean dropdowns, plus cfg/soundAnn.dat character announcer data (supports both operation modes 0 and 1).
-- **Sound Bank** — persistent audio library with Play/Stop preview (requires pygame). Color-coded: blue = in use by a stage, gray = file missing, green/yellow = currently playing.
-- **4 Languages** — Español, English, Português, Русский. Switch anytime, persists across sessions.
-- **Column Sorting** — click any column header to sort (stages, bank, soundAnn tables).
-- **Centralized Backups** — `.def.bak` stored in `backups/<game_id>/`, not in your M.U.G.E.N folder.
-- **Session Persistence** — remembers your M.U.G.E.N root, filters, bank, and UI state.
+**[Download the latest Windows release](https://github.com/deenbee/bgm_forge/releases/latest)** — a single `.exe`, no installation needed.
 
-![](https://raw.githubusercontent.com/deenbee/bgm_forge/main/screenshot/shot1.png)  
+![Stage list](screenshot/1-stages.png)
 
-![](https://raw.githubusercontent.com/deenbee/bgm_forge/main/screenshot/shot7.png)  
+## Tabs
 
-![](https://raw.githubusercontent.com/deenbee/bgm_forge/main/screenshot/shot8.png)  
+| Tab | What it does |
+|-----|--------------|
+| **Stage List** | Scan stages and set music, volume and loop points on many at once |
+| **System Music** | Edit the `system.def` music slots and menu sound effects |
+| **Sound Bank** | Persistent audio library with groups, preview, metadata and waveform loop editor |
+| **Import Stages** | Copy stages (`.def`, `.sff` and audio) from another M.U.G.E.N folder |
+| **Mugen-Hook** | Configure `mugenhook.ini` and `cfg/soundAnn.dat` |
+| **Stage Manager** | Assign stages to characters and manage ExtraStages |
+| **Character Manager** | Edit the `select.def` roster, variations and animated portraits |
+| **Character Select** | Visual grid editor for the character select screen |
+| **Grid Config** | Edit `[Select Info]` in `system.def` |
 
-![](https://raw.githubusercontent.com/deenbee/bgm_forge/main/screenshot/shot3.png)  
+## Screenshots
 
-## Requirements
+| | |
+|---|---|
+| ![System music](screenshot/2-system.png) | ![Sound bank](screenshot/3-bank.png) |
+| ![Import stages](screenshot/4-import.png) | ![Mugen-Hook](screenshot/5-hook.png) |
+| ![Stage manager](screenshot/6-stage-manager.png) | ![Character manager](screenshot/7-char-manager.png) |
+| ![Character select](screenshot/8-char-select.png) | ![Grid config](screenshot/9-grid-config.png) |
 
-- Windows (tested on 10 / 11)
-- Optional: [pygame](https://www.pygame.org/) for Play/Stop audio preview
+## Quick start
 
-## Quick Start
+1. Download `bgm_forge_<version>_win64.exe` and run it.
+2. Click **Browse** next to the M.U.G.E.N root and select your game folder.
+3. Click **Auto** to detect stages and configuration files.
+4. Use the tabs to edit.
 
-1. Launch BGM Forge.
-2. Click **Browse** next to "M.U.G.E.N root" and select the folder containing `mugen.exe`.
-3. Click **Auto** to detect stages and optional config files.
-4. Use the tabs to navigate:
-   - **Stage List** — select stages and apply new audio/volume/loop settings.
-   - **System Music** — edit system.def music slots and sound effects.
-   - **Sound Bank** — import audio files and preview them.
-   - **Mugen-Hook** — configure mugenhook.ini and soundAnn.dat.
+Put your audio files in the `sound/` folder of the game. The sound bank and the per-game session are stored there too. Backups are written to `backups/<game_id>/` next to the application.
 
-## Backups
+## Run from source
 
-Backups are created automatically before any modification and stored in `backups/<game_id>/` inside the app folder. They never touch your M.U.G.E.N installation. Use the **Migrate** button to move old-style backups (`.def.bak` next to your stages) into the new system.
+Requires Windows and Python 3.13.
 
-> Audio files are never copied. Only the path reference is written to the `.def`.
+```powershell
+pip install -r requirements.txt
+python main.py
+```
 
-## Notes
+Build the executable:
 
-- Tested with M.U.G.E.N 1.1 beta and IKEMEN.
-- The recommended location for audio files is the `sound/` folder inside your M.U.G.E.N root.
-- If a file is not found on disk, the bank entry is shown in gray but kept in the list.
+```powershell
+pip install pyinstaller==6.12.0 "setuptools<81"
+pyinstaller main.spec
+```
+
+Pushing a tag such as `bgm1.8` builds the executable on GitHub Actions and publishes the release.
 
 ## License
 
-Freeware — All rights reserved.
-(c) 2026 dnbstartrek
+Copyright (C) 2026 dnbstartrek
+
+BGM Forge is free software, released under the [GNU General Public License v3.0](LICENSE) or later. It comes with no warranty.
+
+M.U.G.E.N, IKEMEN GO and the game content shown in the screenshots belong to their respective owners.
+
+## Support
+
+[Donate with PayPal](https://www.paypal.com/paypalme/dnbstartrek)
