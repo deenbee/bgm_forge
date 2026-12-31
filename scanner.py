@@ -20,6 +20,11 @@ from typing import Optional
 
 from config import ENCODINGS_TO_TRY, KEYS, MUSIC_SECTION
 
+try:
+    import bgm_core  # modulo Rust opcional (python build_native.py)
+except ImportError:
+    bgm_core = None
+
 
 @dataclass
 class StageMusic:
@@ -45,7 +50,11 @@ def read_text_with_encoding(path: Path) -> tuple[str, str, str]:
     """Lee un archivo probando varias codificaciones.
     Maneja BOM UTF-8, UTF-16 LE/BE.
     Devuelve (texto, encoding_usado, line_ending)."""
-    raw = path.read_bytes()
+    return decode_with_encoding(path.read_bytes())
+
+
+def decode_with_encoding(raw: bytes) -> tuple[str, str, str]:
+    """Como read_text_with_encoding, a partir de los bytes ya leidos."""
     line_ending = "\r\n" if b"\r\n" in raw else "\n"
 
     # Detectar BOM
@@ -53,9 +62,11 @@ def read_text_with_encoding(path: Path) -> tuple[str, str, str]:
         return raw[3:].decode("utf-8", errors="replace"), "utf-8-sig", line_ending
     if raw.startswith(b"\xff\xfe"):
         text = raw[2:].decode("utf-16-le", errors="replace")
+        line_ending = "\r\n" if "\r\n" in text else "\n"
         return text, "utf-16-le", line_ending
     if raw.startswith(b"\xfe\xff"):
         text = raw[2:].decode("utf-16-be", errors="replace")
+        line_ending = "\r\n" if "\r\n" in text else "\n"
         return text, "utf-16-be", line_ending
 
     last_err: Optional[Exception] = None
@@ -87,7 +98,7 @@ def _parse_int_loose(value: str) -> Optional[int]:
     except ValueError:
         try:
             return int(float(v))
-        except ValueError:
+        except (ValueError, OverflowError):
             return None
 
 
@@ -97,7 +108,12 @@ def _parse_int_loose(value: str) -> Optional[int]:
 
 def _parse_with_configparser(text: str) -> tuple[StageMusic, bool, Optional[str]]:
     """Intenta parsear con configparser. Devuelve (StageMusic, has_block, error).
-    No maneja headers basura ni claves multilinea."""
+    No maneja headers basura ni claves multilinea.
+
+    Antes se limpia cada linea con las reglas de MUGEN, que configparser no
+    sigue: ';' inicia comentario aunque vaya pegado al valor ("100;75") y una
+    linea indentada es una clave normal, no continuacion de la anterior."""
+    text = "\n".join(ln.split(";", 1)[0].strip() for ln in text.split("\n"))
     cp = configparser.ConfigParser(
         inline_comment_prefixes=(";",),
         allow_no_value=True,
@@ -122,7 +138,8 @@ def _parse_with_configparser(text: str) -> tuple[StageMusic, bool, Optional[str]
     if has_block:
         section = cp[music_section_name]
         if "bgmusic" in section:
-            music.bgmusic = section["bgmusic"].strip()
+            value = section["bgmusic"]
+            music.bgmusic = value.strip() if value is not None else None
         music.bgmvolume = _parse_int_loose(section.get("bgmvolume", ""))
         music.bgmloopstart = _parse_int_loose(section.get("bgmloopstart", ""))
         music.bgmloopend = _parse_int_loose(section.get("bgmloopend", ""))
@@ -228,8 +245,19 @@ def parse_music_block(def_path: Path) -> tuple[StageMusic, bool, str, str, Optio
 def scan_stages(stages_dir: Path) -> list[StageInfo]:
     """Escanea la carpeta stages/ y devuelve info de cada .def."""
     results: list[StageInfo] = []
-    for def_path in find_stage_defs(stages_dir):
-        music, has_block, enc, le, err = parse_music_block(def_path)
+    paths = find_stage_defs(stages_dir)
+    fast = bgm_core.scan_music(paths) if bgm_core is not None else [None] * len(paths)
+    for def_path, parsed in zip(paths, fast):
+        if parsed is not None:
+            bgm, vol, start, end, enc, crlf = parsed
+            music, has_block, err = StageMusic(bgm, vol, start, end), True, None
+            le = "\r\n" if crlf else "\n"
+        else:
+            try:
+                music, has_block, enc, le, err = parse_music_block(def_path)
+            except OSError as e:
+                # Un fichero ilegible no debe impedir cargar el resto
+                music, has_block, enc, le, err = StageMusic(), False, "latin-1", "\n", str(e)
         results.append(StageInfo(
             def_path=def_path,
             music=music,

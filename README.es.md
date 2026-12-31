@@ -54,6 +54,8 @@ pip install -r requirements.txt
 python main.py
 ```
 
+Opcional, para cargar más rápido: con [Rust](https://rustup.rs) instalado, ejecuta una vez `python build_native.py` para compilar el lector nativo de escenarios. Sin él la aplicación funciona igual, solo que más lenta.
+
 ## Licencia
 
 Copyright (C) 2026 dnbstartrek. Software libre bajo la [GNU GPL v3.0](LICENSE) o posterior, sin garantía.

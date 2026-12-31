@@ -26,7 +26,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
-from scanner import read_text_with_encoding
+from safe_write import save_lines, split_lines
+from scanner import decode_with_encoding, read_text_with_encoding
 
 
 # Slots oficiales de MUGEN
@@ -525,7 +526,7 @@ def parse_select_config(path: Path) -> list[SelectInfoEntry]:
     if text and text[0] == "\ufeff":
         text = text[1:]
     in_select = False
-    for line in text.splitlines():
+    for line in split_lines(text):
         raw = line.rstrip()
         stripped = raw.strip()
         if not stripped:
@@ -562,17 +563,18 @@ def parse_select_config(path: Path) -> list[SelectInfoEntry]:
     return result
 
 
-def write_select_config(path: Path, entries: list[SelectInfoEntry]) -> None:
+def write_select_config(path: Path, entries: list[SelectInfoEntry]) -> bool:
     """Reescribe solo la seccion [Select Info] de system.def."""
     if not path:
-        return
-    text, _enc, _le = read_text_with_encoding(path)
+        return False
+    raw_bytes = path.read_bytes()
+    text, encoding, line_ending = decode_with_encoding(raw_bytes)
     if text and text[0] == "\ufeff":
         text = text[1:]
     in_select = False
     out_lines: list[str] = []
     written_keys: set[str] = set()
-    for line in text.splitlines():
+    for line in split_lines(text):
         raw = line.rstrip()
         stripped = raw.strip()
         m_sec = re.match(r"^\s*\[([^\]]+)\]\s*$", stripped) if stripped else None
@@ -620,7 +622,4 @@ def write_select_config(path: Path, entries: list[SelectInfoEntry]) -> None:
                 out_lines.append(raw)
             continue
         out_lines.append(raw)
-    try:
-        path.write_text("\n".join(out_lines), encoding="utf-8")
-    except OSError:
-        pass
+    return save_lines(path, out_lines, text, encoding, line_ending, expected=raw_bytes)

@@ -20,6 +20,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "warning": "Aviso",
         "info": "Informacion",
         "error": "Error",
+        "write_error": "No se pudo guardar:\n{}\n\n{}\n\nEl fichero original no se ha modificado.",
+        "music_dup_commented": "[Music] duplicado comentado: {}",
         # Tabs
         "tab_stages": "Lista de stages",
         "tab_system": "Musica del sistema",
@@ -464,6 +466,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "warning": "Warning",
         "info": "Information",
         "error": "Error",
+        "write_error": "Could not save:\n{}\n\n{}\n\nThe original file was not modified.",
+        "music_dup_commented": "duplicate [Music] commented out: {}",
         # Tabs
         "tab_stages": "Stage list",
         "tab_system": "System music",
@@ -908,6 +912,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "warning": "Aviso",
         "info": "Informacao",
         "error": "Erro",
+        "write_error": "Nao foi possivel salvar:\n{}\n\n{}\n\nO arquivo original nao foi modificado.",
+        "music_dup_commented": "[Music] duplicado comentado: {}",
         # Tabs
         "tab_stages": "Lista de stages",
         "tab_system": "Musica do sistema",
@@ -1352,6 +1358,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "warning": "Preduprezhdenie",
         "info": "Informaciya",
         "error": "Oshibka",
+        "write_error": "Ne udalos sohranit:\n{}\n\n{}\n\nIshodnyj fajl ne izmenen.",
+        "music_dup_commented": "dublikat [Music] zakommentirovan: {}",
         # Tabs
         "tab_stages": "Spisok stageov",
         "tab_system": "Muzyka sistemy",

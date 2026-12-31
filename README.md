@@ -61,6 +61,8 @@ pip install -r requirements.txt
 python main.py
 ```
 
+Optional, for faster loading: with [Rust](https://rustup.rs) installed, run `python build_native.py` once to compile the native stage reader. Without it the app works the same, only slower.
+
 Build the executable:
 
 ```powershell
@@ -68,7 +70,7 @@ pip install pyinstaller==6.12.0 "setuptools<81"
 pyinstaller main.spec
 ```
 
-Pushing a tag such as `bgm1.8` builds the executable on GitHub Actions and publishes the release.
+Pushing a tag such as `bgm2.0` builds the executable on GitHub Actions and publishes the release.
 
 ## License
 

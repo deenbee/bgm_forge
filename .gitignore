@@ -11,3 +11,7 @@ desktop.ini
 session.json
 settings.json
 bank.json
+# modulo Rust compilado (python build_native.py)
+native/target/
+bgm_core.pyd
+bgm_core.so

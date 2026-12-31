@@ -16,7 +16,8 @@ from pathlib import Path
 from typing import Optional
 
 from backup import ensure_backup
-from scanner import StageMusic, read_text_with_encoding
+from safe_write import split_lines, write_text
+from scanner import StageMusic, decode_with_encoding
 from config import BACKUP_ROOT
 
 
@@ -47,6 +48,7 @@ class ApplyResult:
     status: str                            # "applied" | "already_applied" | "error"
     fields_changed: list[str] = field(default_factory=list)
     created_block: bool = False
+    commented_blocks: int = 0  # bloques [Music] sobrantes comentados
     message: str = ""
 
 
@@ -95,7 +97,7 @@ def compute_fields_to_write(current: StageMusic, target: ApplyConfig) -> list[st
 # Regex para encontrar la seccion [Music] (case-insensitive) hasta la proxima
 # seccion o fin de archivo. Captura la linea de inicio y el cuerpo.
 _SECTION_RE = re.compile(
-    r"(?im)^[ \t]*\[Music\][ \t]*$\n?(.*?)(?=^[ \t]*\[[^\]]+\][ \t]*$|\Z)",
+    r"(?im)^[ \t]*\[Music\][ \t]*(?:;[^\n]*)?$\n?(.*?)(?=^[ \t]*\[[^\]\n]+\][ \t]*(?:;[^\n]*)?$|\Z)",
     re.DOTALL | re.MULTILINE,
 )
 # Regex para encontrar lineas tipo "clave = valor" (acepta espacios, tabuladores)
@@ -105,6 +107,15 @@ _KV_RE = re.compile(
     r")([ \t]*=[ \t]*)(.*?)([ \t]*(?:;.*)?)$",
     re.IGNORECASE,
 )
+
+
+# Cabecera [Music] sola en su linea, con comentario opcional
+_MUSIC_HEADER_RE = re.compile(r"^[ \t]*\[Music\][ \t]*(?:;.*)?$", re.IGNORECASE)
+
+
+def _has_extra_music_blocks(def_path: Path) -> bool:
+    text, _enc, _le = decode_with_encoding(def_path.read_bytes())
+    return sum(1 for ln in split_lines(text) if _MUSIC_HEADER_RE.match(ln)) > 1
 
 
 def _format_value(key: str, target: ApplyConfig) -> str:
@@ -133,7 +144,7 @@ def _format_value(key: str, target: ApplyConfig) -> str:
 def _rewrite_music_block_body(body: str, target: ApplyConfig, fields: list[str]) -> str:
     """Reescribe solo las claves indicadas dentro del cuerpo del bloque [Music].
     Si una clave no existe en el cuerpo, se anade al final."""
-    lines = body.splitlines(keepends=True)
+    lines = split_lines(body, keepends=True)
     # Si el body no termina con \n, lo añadimos al final al reconstruir
     trailing_nl = "\n" if body.endswith("\n") else ""
 
@@ -187,20 +198,62 @@ def _build_music_block(target: ApplyConfig, fields: list[str], line_ending: str)
     return "".join(lines)
 
 
-def rewrite_def(def_path: Path, target: ApplyConfig, fields: list[str]) -> bool:
+# Sin acentos: el .def puede estar en cualquier codificacion
+_DUPLICATE_NOTE = "; BGM Forge: bloque [Music] comentado porque se detecto duplicado"
+
+
+def _comment_extra_music_blocks(text: str) -> tuple[str, int]:
+    """Comenta todos los bloques [Music] menos el ultimo, que es el que manda
+    al leer. Devuelve (texto, bloques_comentados)."""
+    lines = text.split("\n")
+    headers = [i for i, ln in enumerate(lines) if _MUSIC_HEADER_RE.match(ln)]
+    for start in headers[:-1]:
+        i = start
+        while i < len(lines) and (i == start or not lines[i].lstrip().startswith("[")):
+            stripped = lines[i].strip()
+            if stripped and not stripped.startswith(";"):
+                lines[i] = ";" + lines[i]
+            i += 1
+        lines[start] = f"{_DUPLICATE_NOTE}\n{lines[start]}"
+    return "\n".join(lines), max(0, len(headers) - 1)
+
+
+def _carry_values(body: str, current: StageMusic, fields: list[str]) -> str:
+    """Pasa al bloque que queda los valores que solo estaban en los sobrantes,
+    para no perder nada de lo que se mostraba."""
+    present = {m.group(2).lower() for m in map(_KV_RE.match, body.split("\n")) if m}
+    carried = ""
+    for key in ("bgmusic", "bgmvolume", "bgmloopstart", "bgmloopend"):
+        value = getattr(current, key)
+        if value is not None and key not in present and key not in fields:
+            carried += f"{key} = {value}\n"
+    return carried + body
+
+
+def rewrite_def(def_path: Path, target: ApplyConfig, fields: list[str],
+                current: StageMusic) -> tuple[bool, int]:
     """Reescribe el .def con los campos indicados en `fields`.
-    Si el .def no tiene [Music], lo crea al final.
-    Devuelve True si se creo el bloque, False si ya existia.
+    Si el .def no tiene [Music], lo crea al final. Si tiene varios, deja
+    activo el ultimo y comenta los demas.
+    Devuelve (bloque_creado, bloques_comentados).
     """
-    text, encoding, line_ending = read_text_with_encoding(def_path)
+    raw = def_path.read_bytes()
+    text, encoding, line_ending = decode_with_encoding(raw)
     # Normalizar a \n para regex, restaurar al final
     text_norm = text.replace("\r\n", "\n").replace("\r", "\n")
 
+    text_norm, commented = _comment_extra_music_blocks(text_norm)
     m = _SECTION_RE.search(text_norm)
     created_block = False
 
     if m:
         body = m.group(1)
+        if not body and not m.group(0).endswith("\n"):
+            # [Music] es la ultima linea y no tiene salto: separarla de las claves
+            text_norm += "\n"
+            m = _SECTION_RE.search(text_norm)
+        if commented:
+            body = _carry_values(body, current, fields)
         new_body = _rewrite_music_block_body(body, target, fields)
         new_text = text_norm[: m.start(1)] + new_body + text_norm[m.end(1):]
     else:
@@ -217,8 +270,8 @@ def rewrite_def(def_path: Path, target: ApplyConfig, fields: list[str]) -> bool:
     if line_ending == "\r\n":
         new_text = new_text.replace("\n", "\r\n")
 
-    def_path.write_text(new_text, encoding=encoding, newline="")
-    return created_block
+    write_text(def_path, new_text, encoding, expected=raw)
+    return created_block, commented
 
 
 # ---------------------------------------------------------------------------
@@ -254,7 +307,7 @@ def apply_to_def(
 
     # 3) Diff (funciona igual con o sin bloque previo)
     fields = compute_fields_to_write(music, target)
-    if not fields:
+    if not fields and not _has_extra_music_blocks(def_path):
         return ApplyResult(
             status="already_applied",
             message="Ya tiene esta configuracion aplicada.",
@@ -262,7 +315,7 @@ def apply_to_def(
 
     # 4) Reescritura (crea el bloque si no existe)
     try:
-        created = rewrite_def(def_path, target, fields)
+        created, commented = rewrite_def(def_path, target, fields, music)
     except Exception as e:
         return ApplyResult(status="error", message=f"Error reescribiendo: {e}")
 
@@ -270,6 +323,7 @@ def apply_to_def(
         status="applied",
         fields_changed=fields,
         created_block=created,
+        commented_blocks=commented,
         message=(
             f"Bloque [Music] creado con: {', '.join(fields)}"
             if created
@@ -285,23 +339,10 @@ def apply_to_many(
     backup_root: Optional[Path] = None,
     mugen_root: Optional[Path] = None,
 ) -> list[tuple[Path, ApplyResult]]:
-    """Aplica target a varios .def. Crea backups en una pasada."""
-    br = backup_root if backup_root is not None else BACKUP_ROOT
-    if do_backup:
-        for p in def_paths:
-            try:
-                ensure_backup(p, br, mugen_root)
-            except OSError as e:
-                results = [(p, ApplyResult(status="error", message=f"Backup: {e}"))]
-                results.extend(
-                    (other, apply_to_def(other, target, do_backup=False,
-                                          backup_root=br, mugen_root=mugen_root))
-                    for other in def_paths if other != p
-                )
-                return results
-
+    """Aplica target a varios .def, cada uno con su backup previo.
+    Si el backup de uno falla, ese no se modifica y se sigue con el resto."""
     return [
-        (p, apply_to_def(p, target, do_backup=False,
-                         backup_root=br, mugen_root=mugen_root))
+        (p, apply_to_def(p, target, do_backup=do_backup,
+                         backup_root=backup_root, mugen_root=mugen_root))
         for p in def_paths
     ]

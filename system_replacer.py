@@ -15,7 +15,8 @@ from typing import Optional
 
 from backup import ensure_backup
 from config import BACKUP_ROOT
-from scanner import read_text_with_encoding
+from safe_write import split_lines, write_text
+from scanner import decode_with_encoding
 from system_def import MUSIC_SLOTS, SOUND_PARAMS, SlotMusic, SystemDefData, parse_system_def
 
 
@@ -76,7 +77,7 @@ def _format_value(slot: str, field_name: str, value: str) -> str:
 def _rewrite_music_block(body: str, cfg: SystemApplyConfig) -> tuple[str, list[str]]:
     """Reescribe las claves indicadas en el cuerpo del bloque [Music].
     Devuelve (nuevo_body, cambios_realizados)."""
-    lines = body.splitlines(keepends=True)
+    lines = split_lines(body, keepends=True)
     trailing_nl = "\n" if body.endswith("\n") else ""
 
     changes_made: list[str] = []
@@ -158,7 +159,7 @@ def _rewrite_sound_params(text: str, cfg: SystemApplyConfig) -> tuple[str, list[
     if not cfg.sound_changes:
         return text, []
     changes_made: list[str] = []
-    lines = text.splitlines(keepends=True)
+    lines = split_lines(text, keepends=True)
     new_lines: list[str] = []
     current_section = ""
     for line in lines:
@@ -262,7 +263,8 @@ def apply_to_system_def(
 
     # Reescribir linea por linea en todo el archivo (sin crear bloque [Music])
     try:
-        text, encoding, line_ending = read_text_with_encoding(system_path)
+        raw = system_path.read_bytes()
+        text, encoding, line_ending = decode_with_encoding(raw)
         text_norm = text.replace("\r\n", "\n").replace("\r", "\n")
 
         new_text, music_changes = _rewrite_system_music_lines(text_norm, cfg)
@@ -272,7 +274,7 @@ def apply_to_system_def(
         if line_ending == "\r\n":
             new_text = new_text.replace("\n", "\r\n")
 
-        system_path.write_text(new_text, encoding=encoding, newline="")
+        write_text(system_path, new_text, encoding, expected=raw)
     except Exception as e:
         return SystemApplyResult(status="error", message=f"Error reescribiendo: {e}")
 
@@ -288,7 +290,7 @@ def _rewrite_system_music_lines(text: str, cfg: SystemApplyConfig) -> tuple[str,
     Busca todas las lineas coincidentes y las reemplaza.
     Si una clave no existe en el texto, la agrega al final de su seccion."""
     from system_def import MUSIC_SLOTS as _SLOTS
-    lines = text.splitlines(keepends=True)
+    lines = split_lines(text, keepends=True)
     new_lines: list[str] = []
     changes_made: list[str] = []
 

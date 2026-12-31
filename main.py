@@ -18,18 +18,21 @@ import subprocess
 import sys
 import tkinter as tk
 import webbrowser
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
 from PIL import Image, ImageTk
 
+import path_cache
+import safe_write
 from audio_player import AudioPlayer
 from backup import ensure_backup, game_id, has_backup, migrate_legacy_backups
 from config import APP_NAME, APP_VERSION, AVAILABLE_LANGS, BACKUP_ROOT, DEFAULT_LANG, ORIGINAL_LOCALCOORD, SETTINGS_FILE, VOLUME_MAX, VOLUME_MIN, VOLUME_DEFAULT, bank_path
 from i18n import I18n
 from music_replacer import ApplyConfig, apply_to_def, apply_to_many
-from scanner import read_text_with_encoding, scan_common1_stages, scan_stages
+from scanner import decode_with_encoding, read_text_with_encoding, scan_common1_stages, scan_stages
 from mugen_hook import AnimPortraitEntry, SoundAnnEntry, VariationEntry, find_animated_portraits, find_mugenhook, find_sound_ann, find_variations, parse_animated_portraits, parse_mugenhook, parse_sound_ann, parse_variations, write_animated_portraits, write_variations
 from scanner_select import SelectDefData, find_select_def, is_stage_enabled, parse_select_def
 from session import SessionData, clear_session, load_session, save_session
@@ -52,9 +55,7 @@ def _load_settings() -> dict:
 
 def _save_settings(settings: dict) -> None:
     try:
-        SETTINGS_FILE.write_text(
-            json.dumps(settings, indent=2, ensure_ascii=False), encoding="utf-8"
-        )
+        safe_write.write_text(SETTINGS_FILE, json.dumps(settings, indent=2, ensure_ascii=False))
     except OSError:
         pass
 
@@ -67,7 +68,7 @@ def _norm_audio_key(p: Path) -> str:
     """Clave insensible a mayusculas para comparar rutas de audio
     (en Windows normcase minusculiza; con resolve() colapsa ../ y ./)."""
     try:
-        return os.path.normcase(str(p.resolve()))
+        return os.path.normcase(str(path_cache.resolve(p)))
     except OSError:
         return os.path.normcase(str(p))
 
@@ -214,7 +215,7 @@ def _read_localcoord(def_path: Path) -> str:
         mtime = def_path.stat().st_mtime_ns
     except OSError:
         return ""
-    key = str(def_path.resolve()) if def_path.exists() else str(def_path)
+    key = str(def_path)
     cached = _localcoord_cache.get(key)
     if cached is not None and cached[0] == mtime:
         return cached[1]
@@ -983,16 +984,22 @@ class App:
         # Widgets que necesitan refresco de idioma
         self._i18n_widgets: list[tuple[tk.Widget, str, tuple]] = []
 
-        self._build_ui()
-        self._refresh_bank_table()
-        self._refresh_bank_combo()
+        # Refrescos de tabla agrupados (ver _batch_refresh)
+        self._batch_depth = 0
+        self._pending_refresh: set[str] = set()
+        self._scanning = False
+        self._last_tab = 0
+        safe_write.on_error = self._show_write_error
 
-        # Restaurar sesion si es valida
-        self._restore_session()
-        # Cargar banco desde la raiz (o vacio si no hay raiz)
-        if self.mugen_root:
-            self.bank.load(bank_path(self.mugen_root))
-        self._refresh_bank_table()
+        self._build_ui()
+
+        with self._batch_refresh():
+            # Restaurar sesion si es valida
+            self._restore_session()
+            # Cargar banco desde la raiz (o vacio si no hay raiz)
+            if self.mugen_root:
+                self.bank.load(bank_path(self.mugen_root))
+            self._refresh_bank_table()
         self._refresh_bank_combo()
         self._check_bank_health()
 
@@ -1000,6 +1007,44 @@ class App:
         I18n.instance().on_change(self._refresh_texts)
 
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
+
+    @contextmanager
+    def _batch_refresh(self):
+        """Agrupa los refrescos de las tablas de stages y banco: dentro del
+        bloque solo se anotan y al salir se hace uno de cada. Cargar un juego
+        los pedia hasta once veces seguidas."""
+        self._batch_depth += 1
+        try:
+            yield
+        finally:
+            self._batch_depth -= 1
+            if self._batch_depth == 0:
+                pending, self._pending_refresh = self._pending_refresh, set()
+                if "stages" in pending:
+                    self._apply_filter()
+                if "bank" in pending:
+                    self._refresh_bank_table()
+
+    def _defer_refresh(self, name: str) -> bool:
+        """True si hay un _batch_refresh activo (el refresco queda anotado)."""
+        if self._batch_depth:
+            self._pending_refresh.add(name)
+            return True
+        return False
+
+    def _show_write_error(self, path: Path, error: Exception) -> None:
+        t = I18n.instance()
+        messagebox.showerror(t.t("error"), t.t("write_error", str(path), str(error)))
+
+    def _backup_or_warn(self, path: Path) -> bool:
+        """Crea el backup de path. Si falla avisa y devuelve False: sin
+        backup no se debe modificar el fichero."""
+        try:
+            ensure_backup(path, BACKUP_ROOT, self.mugen_root)
+            return True
+        except OSError as e:
+            self._show_write_error(path, e)
+            return False
 
     def _check_bank_health(self) -> None:
         """Comprueba si hay entradas del banco cuya ruta no apunta a un
@@ -1026,10 +1071,6 @@ class App:
                 t.t("app_title"),
                 t.t("bank_missing_info", len(missing), listing),
             )
-
-        # Refrescar la tabla del banco para reflejar el estado de cada ruta
-        # (con mugen_root ya disponible)
-        self._refresh_bank_table()
 
     def _resolve_audio_path_with_mugen(
         self, path_str: str, mugen: Path | None
@@ -1625,11 +1666,8 @@ class App:
                 var_chk, var_val = self._gc_widgets[e.key]
                 e.commented = not var_chk.get()
                 e.value = var_val.get()
-        try:
-            ensure_backup(p, BACKUP_ROOT, self.mugen_root)
-        except OSError:
-            pass
-        write_select_config(p, self._gc_data)
+        if self._backup_or_warn(p):
+            write_select_config(p, self._gc_data)
 
     # ====================================================================
     # Import Stages tab
@@ -1876,7 +1914,7 @@ class App:
                     rel = ""
                     if self.mugen_root:
                         try:
-                            rel = p.resolve().relative_to(self.mugen_root.resolve()).as_posix().lower()
+                            rel = path_cache.relative_to(p, self.mugen_root).as_posix().lower()
                         except Exception:
                             rel = p.name.lower()
                     else:
@@ -2062,7 +2100,7 @@ class App:
                     return False
             # normalizar p a relativo stages/
             try:
-                rel = p.resolve().relative_to(self.mugen_root.resolve()).as_posix().lower() if self.mugen_root else p.name.lower()
+                rel = path_cache.relative_to(p, self.mugen_root).as_posix().lower() if self.mugen_root else p.name.lower()
             except Exception:
                 rel = p.name.lower()
             variants = {rel, rel.replace("stages/", ""), f"stages/{rel.replace('stages/', '')}", p.name.lower()}
@@ -2347,7 +2385,7 @@ class App:
             # toggle en ExtraStages sin cartel
             p = Path(iid)
             try:
-                rel = p.resolve().relative_to(self.mugen_root.resolve()).as_posix() if self.mugen_root else p.name
+                rel = path_cache.relative_to(p, self.mugen_root).as_posix() if self.mugen_root else p.name
             except Exception:
                 rel = p.name
             rel = rel.replace("\\", "/")
@@ -2393,11 +2431,10 @@ class App:
                         return
                     from backup import ensure_backup
                     from config import BACKUP_ROOT
-                    try:
-                        ensure_backup(sm_path, BACKUP_ROOT, self.mugen_root)
-                    except OSError:
-                        pass
-                    write_select_def(sm_path, chars, extras)
+                    if not self._backup_or_warn(sm_path):
+                        return
+                    if not write_select_def(sm_path, chars, extras):
+                        return
                     # actualizar memoria Stage Manager
                     self._sm_data_char = chars
                     self._sm_data_extra = extras
@@ -2490,7 +2527,7 @@ class App:
             rel = ""
             if self.mugen_root:
                 try:
-                    rel = p.resolve().relative_to(self.mugen_root.resolve()).as_posix().lower()
+                    rel = path_cache.relative_to(p, self.mugen_root).as_posix().lower()
                 except Exception:
                     rel = p.name.lower()
             else:
@@ -2648,7 +2685,7 @@ class App:
         added = 0
         for p in targets:
             try:
-                rel = p.resolve().relative_to(self.mugen_root.resolve()).as_posix()
+                rel = path_cache.relative_to(p, self.mugen_root).as_posix()
             except Exception:
                 rel = p.name
             rel = rel.replace("\\", "/")
@@ -2674,12 +2711,11 @@ class App:
             return
         from backup import ensure_backup
         from config import BACKUP_ROOT
+        if not self._backup_or_warn(sm_path):
+            return
         try:
-            ensure_backup(sm_path, BACKUP_ROOT, self.mugen_root)
-        except OSError:
-            pass
-        try:
-            write_select_def(sm_path, chars, extras)
+            if not write_select_def(sm_path, chars, extras):
+                return
         except OSError as e:
             messagebox.showerror(t.t("error"), str(e))
             return
@@ -2769,7 +2805,7 @@ class App:
                     char_stage_map.setdefault(key, []).append(c.name)
             for p in to_delete:
                 try:
-                    rel = p.resolve().relative_to(self.mugen_root.resolve())
+                    rel = path_cache.relative_to(p, self.mugen_root)
                     rel_posix = rel.as_posix().lower()
                 except Exception:
                     rel_posix = p.name.lower()
@@ -2810,7 +2846,7 @@ class App:
                     del_set = set()
                     for p in to_delete:
                         try:
-                            rel = p.resolve().relative_to(self.mugen_root.resolve()).as_posix().lower()
+                            rel = path_cache.relative_to(p, self.mugen_root).as_posix().lower()
                         except Exception:
                             rel = p.name.lower()
                         del_set.add(rel)
@@ -2827,12 +2863,12 @@ class App:
                                 c.includestages = False
                     from backup import ensure_backup
                     from config import BACKUP_ROOT
-                    try:
-                        ensure_backup(sm_path, BACKUP_ROOT, self.mugen_root)
-                    except OSError:
-                        pass
                     from scanner_select import write_select_def
-                    write_select_def(sm_path, chars, new_extras)
+                    # Si select.def no se pudo limpiar, no mover los ficheros
+                    if not self._backup_or_warn(sm_path):
+                        return
+                    if not write_select_def(sm_path, chars, new_extras):
+                        return
                     # refrescar Stage Manager en memoria
                     self._sm_data_char = chars
                     self._sm_data_extra = new_extras
@@ -3184,15 +3220,16 @@ class App:
                     new_spr = f"stages/{sub_dir.as_posix()}/{sff_path.name}"
                 else:
                     new_spr = f"stages/{sff_path.name}"
-                content = dst_def.read_text(encoding="latin-1", errors="replace")
+                raw = dst_def.read_bytes()
+                content, enc, _le = decode_with_encoding(raw)
                 content = re.sub(
-                    r"^\s*spr\s*=.*?$",
-                    f"spr = {new_spr}",
+                    r"^[ \t]*spr[ \t]*=[^\r\n]*",
+                    lambda _m: f"spr = {new_spr}",
                     content,
                     count=1, flags=re.MULTILINE | re.IGNORECASE
                 )
-                dst_def.write_text(content, encoding="latin-1")
-            except OSError as e:
+                safe_write.write_text(dst_def, content, enc, expected=raw)
+            except (OSError, UnicodeError) as e:
                 self._last_copy_error = str(e)
                 return False
         else:
@@ -3267,22 +3304,25 @@ class App:
         if not bgm_clean.startswith("sound/"):
             new_bgm = f"sound/{bgm_rel}"
             try:
-                content = dst_def.read_text(encoding="latin-1", errors="replace")
+                raw = dst_def.read_bytes()
+                content, enc, _le = decode_with_encoding(raw)
                 content = re.sub(
-                    r"^\s*bgm\s*=.*?$",
-                    f"bgm = {new_bgm}",
+                    r"^[ \t]*(bgm(?:usic)?)[ \t]*=[^\r\n]*",
+                    lambda m: f"{m.group(1)} = {new_bgm}",
                     content, count=1, flags=re.MULTILINE | re.IGNORECASE,
                 )
-                dst_def.write_text(content, encoding="latin-1")
-            except OSError:
-                pass
+                safe_write.write_text(dst_def, content, enc, expected=raw)
+            except (OSError, UnicodeError) as e:
+                self._show_write_error(dst_def, e)
 
         return True, overwrite
 
     def _on_tab_changed(self, event=None) -> None:
         """Auto-detecta y refresca al cambiar de pestana."""
         idx = self.notebook.index(self.notebook.select())
-        if idx == 0 and self.mugen_root:  # Stages tab - refresh data
+        previous, self._last_tab = self._last_tab, idx
+        # Al arrancar llega un evento sin cambio real: la sesion ya escaneo
+        if idx == 0 and previous != 0 and self.mugen_root:  # Stages tab - refresh data
             self.root.after(100, self._refresh_stages_tab)
         if idx == 1 and not self.var_system_path.get():
             self._auto_detect_system_def()
@@ -3305,7 +3345,7 @@ class App:
 
     def _refresh_stages_tab(self) -> None:
         """Refresca la pestaña Lista de stages como el boton Auto."""
-        if self.mugen_root:
+        if self.mugen_root and not self._scanning:
             candidate = self.mugen_root / "stages"
             if candidate.is_dir():
                 self._auto_stages()
@@ -3999,7 +4039,7 @@ class App:
             # Si no se puede relativizar, intentar relativizar a mugen_root
             if self.mugen_root:
                 try:
-                    rel = p.resolve().relative_to(self.mugen_root.resolve())
+                    rel = path_cache.relative_to(p, self.mugen_root)
                     self.var_audio_file.set(rel.as_posix())
                     return
                 except (ValueError, OSError):
@@ -4234,6 +4274,8 @@ class App:
             lines.append(t.t("res_applied", len(applied)))
             for p, r in applied[:5]:
                 tag = " [+Music]" if getattr(r, "created_block", False) else ""
+                if getattr(r, "commented_blocks", 0):
+                    tag += f" [{t.t('music_dup_commented', r.commented_blocks)}]"
                 lines.append(f"   - {p.name}: {', '.join(r.fields_changed)}{tag}")
             if len(applied) > 5:
                 lines.append(t.t("and_more", len(applied) - 5))
@@ -4504,18 +4546,19 @@ class App:
         self.var_stages.set(str(self.stages_dir))
         # Cargar LocalCoord por defecto del juego (sound/bgm_forge_session.json)
         self._load_game_default_lc()
-        # Auto-detectar select.def
-        self._auto_detect_select_def()
-        # Auto-detectar common1.cns (stages programados)
-        self._auto_detect_common1()
-        # Auto-detectar mugenhook.ini
-        self._auto_detect_mugenhook()
-        # Auto-detectar select.def para Stage Manager
-        self._auto_detect_stage_manager()
-        # Auto-detectar system.def
-        self._auto_detect_system_def()
-        # Si el checkbox esta activo, refrescar filtro
-        self._rescan()
+        with self._batch_refresh():
+            # Auto-detectar select.def
+            self._auto_detect_select_def()
+            # Auto-detectar common1.cns (stages programados)
+            self._auto_detect_common1()
+            # Auto-detectar mugenhook.ini
+            self._auto_detect_mugenhook()
+            # Auto-detectar select.def para Stage Manager
+            self._auto_detect_stage_manager()
+            # Auto-detectar system.def
+            self._auto_detect_system_def()
+            # Si el checkbox esta activo, refrescar filtro
+            self._rescan()
 
     def _show_loading(self, message: str = "") -> None:
         """Muestra un dialogo modal de carga."""
@@ -4752,9 +4795,14 @@ class App:
         if not self.stages_dir:
             messagebox.showwarning(t.t("warning"), t.t("select_stages_first"))
             return
-        self._show_loading(t.t("loading_stages"))
-        self.root.update_idletasks()
+        if self._scanning:
+            return
+        # _show_loading procesa eventos: sin esta marca se colaba otro escaneo
+        self._scanning = True
+        path_cache.clear()
         try:
+            self._show_loading(t.t("loading_stages"))
+            self.root.update_idletasks()
             self._all_stages = scan_stages(self.stages_dir)
             self._update_backup_path_label()
             self._apply_filter()
@@ -4783,6 +4831,7 @@ class App:
                 )
             self._refresh_bank_table()
         finally:
+            self._scanning = False
             self._hide_loading()
 
     def _refresh_after_apply(self, modified_paths: list[Path]) -> None:
@@ -4869,7 +4918,7 @@ class App:
         if not self.mugen_root:
             return path.name
         try:
-            return path.resolve().relative_to(self.mugen_root.resolve()).as_posix()
+            return path_cache.relative_to(path, self.mugen_root).as_posix()
         except (ValueError, OSError):
             return path.name
 
@@ -5075,7 +5124,7 @@ class App:
         if not self.mugen_root:
             return path.name
         try:
-            return path.resolve().relative_to(self.mugen_root.resolve()).as_posix()
+            return path_cache.relative_to(path, self.mugen_root).as_posix()
         except (ValueError, OSError):
             return path.name
 
@@ -5713,6 +5762,8 @@ class App:
                 self._stage_char_map.setdefault(variant, []).append(entry.name)
 
     def _apply_filter(self) -> None:
+        if self._defer_refresh("stages"):
+            return
         self._build_stage_char_map()
         flt = self.var_filter.get().lower().strip() if hasattr(self, "var_filter") and self.var_filter is not None else ""
         filter_mode = self.var_filter_mode.get() if hasattr(self, "var_filter_mode") and self.var_filter_mode is not None else "stage"
@@ -5753,8 +5804,8 @@ class App:
                 stage_char_names: list[str] = []
                 if self.mugen_root is not None:
                     try:
-                        rel_char = s.def_path.resolve().relative_to(
-                            self.mugen_root.resolve()
+                        rel_char = path_cache.relative_to(
+                            s.def_path, self.mugen_root
                         ).as_posix()
                     except (ValueError, OSError):
                         rel_char = s.def_path.name
@@ -5778,7 +5829,7 @@ class App:
             # Calcular columna "En select"
             if use_select and self.mugen_root is not None:
                 try:
-                    rel = s.def_path.resolve().relative_to(self.mugen_root.resolve())
+                    rel = path_cache.relative_to(s.def_path, self.mugen_root)
                     rel_str = rel.as_posix()
                 except (ValueError, OSError):
                     rel_str = s.def_path.name
@@ -5816,8 +5867,8 @@ class App:
             tags: list[str] = []
             if self.mugen_root is not None:
                 try:
-                    rel = s.def_path.resolve().relative_to(
-                        self.mugen_root.resolve()
+                    rel = path_cache.relative_to(
+                        s.def_path, self.mugen_root
                     ).as_posix()
                 except (ValueError, OSError):
                     rel = s.def_path.name
@@ -6695,6 +6746,8 @@ class App:
             self.bank_tree.move(kid, "", idx)
 
     def _refresh_bank_table(self) -> None:
+        if self._defer_refresh("bank"):
+            return
         t = I18n.instance()
         # Preservar seleccion
         old_sel = set(self.bank_tree.selection())
@@ -6902,7 +6955,7 @@ class App:
                 iterator = self.mugen_root.rglob("*")
                 for p in iterator:
                     try:
-                        if not p.is_file() or p.suffix.lower() not in exts:
+                        if p.suffix.lower() not in exts or not p.is_file():
                             continue
                         rp = str(p.resolve())
                     except OSError:
@@ -7812,10 +7865,12 @@ class App:
         lines: list[str] = []
         # Preservar comentarios iniciales re-leyendo el archivo
         try:
-            original = ap.read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            original = ""
-        for line in original.splitlines():
+            raw = ap.read_bytes()
+        except OSError as e:
+            self._show_write_error(ap, e)
+            return
+        original, encoding, line_ending = decode_with_encoding(raw)
+        for line in safe_write.split_lines(original):
             stripped = line.strip()
             if not stripped or stripped.startswith(";"):
                 lines.append(line)
@@ -7840,10 +7895,8 @@ class App:
                 lines.append(
                     f"{e.row} {e.col} {e.group} {e.index} {e.p2_group} {e.p2_index}{name_part}"
                 )
-        try:
-            ap.write_text("\n".join(lines) + ("" if original.endswith("\n") else ""), encoding="utf-8")
-        except OSError:
-            pass
+        if self._backup_or_warn(ap):
+            safe_write.save_lines(ap, lines, original, encoding, line_ending, expected=raw)
         # Recargar en memoria
         self._ann_data = parse_sound_ann(ap, mode=mode)
 
@@ -7902,7 +7955,7 @@ class App:
         path_str = self.var_hook_path.get()
         if path_str and self._hook_save_vars:
             try:
-                current = Path(path_str).read_text(encoding="utf-8", errors="replace")
+                current, _enc, _le = read_text_with_encoding(Path(path_str))
             except OSError:
                 pass
             else:
@@ -7965,14 +8018,15 @@ class App:
         Devuelve True si se modifico algo."""
         path = Path(file_path)
         try:
-            text = path.read_text(encoding="utf-8", errors="replace")
+            raw_bytes = path.read_bytes()
         except OSError:
             return False
+        text, encoding, line_ending = decode_with_encoding(raw_bytes)
         # Backup antes de modificar
-        if self.mugen_root:
-            ensure_backup(path, BACKUP_ROOT, self.mugen_root)
+        if self.mugen_root and not self._backup_or_warn(path):
+            return False
         current_section = ""
-        lines = text.splitlines()
+        lines = safe_write.split_lines(text)
         updated = []
         modified = False
         for raw in lines:
@@ -8005,11 +8059,7 @@ class App:
             updated.append(raw)
         if not modified:
             return False
-        try:
-            path.write_text("\n".join(updated), encoding="utf-8")
-        except OSError:
-            return False
-        return True
+        return safe_write.save_lines(path, updated, text, encoding, line_ending, expected=raw_bytes)
 
     def _edit_mugenhook(self) -> None:
         """Abre mugenhook.ini con el programa predeterminado."""
@@ -8511,7 +8561,7 @@ class App:
         p = Path(f)
         if self.mugen_root:
             try:
-                rel = p.resolve().relative_to(self.mugen_root.resolve())
+                rel = path_cache.relative_to(p, self.mugen_root)
                 stage_path = rel.as_posix()
             except (ValueError, OSError):
                 stage_path = str(p)
@@ -8540,8 +8590,8 @@ class App:
         path_str = self.var_sm_path.get()
         if path_str:
             p = Path(path_str)
-            ensure_backup(p, BACKUP_ROOT, self.mugen_root)
-            write_select_def(p, self._sm_data_char, self._sm_data_extra)
+            if self._backup_or_warn(p):
+                write_select_def(p, self._sm_data_char, self._sm_data_extra)
         self._sm_rebuild_chars()
         self._sm_rebuild_extras()
         # Actualizar estado
@@ -8715,7 +8765,7 @@ class App:
             p = Path(f)
             if self.mugen_root:
                 try:
-                    rel = p.resolve().relative_to(self.mugen_root.resolve())
+                    rel = path_cache.relative_to(p, self.mugen_root)
                     path = rel.as_posix()
                 except (ValueError, OSError):
                     path = str(p)
@@ -9578,8 +9628,8 @@ class App:
         path_str = self.var_cm_path.get()
         if path_str:
             p = Path(path_str)
-            ensure_backup(p, BACKUP_ROOT, self.mugen_root)
-            write_select_def_chars(p, self._cm_data)
+            if self._backup_or_warn(p):
+                write_select_def_chars(p, self._cm_data)
         self._cm_rebuild()
 
     # ---------- variations.dat methods ----------
@@ -9762,8 +9812,8 @@ class App:
             return
         vp = find_variations(self.mugen_root)
         if vp:
-            ensure_backup(vp, BACKUP_ROOT, self.mugen_root)
-            write_variations(vp, self._cm_var_data)
+            if self._backup_or_warn(vp):
+                write_variations(vp, self._cm_var_data)
 
     def _cm_edit_variations_file(self) -> None:
         """Abre variations.dat con el programa predeterminado."""
@@ -9838,8 +9888,8 @@ class App:
             return
         ap = find_animated_portraits(self.mugen_root)
         if ap:
-            ensure_backup(ap, BACKUP_ROOT, self.mugen_root)
-            write_animated_portraits(ap, self._cm_anim_data, self._cm_anim_mode)
+            if self._backup_or_warn(ap):
+                write_animated_portraits(ap, self._cm_anim_data, self._cm_anim_mode)
 
     def _cm_anim_add(self) -> None:
         """Dialogo para anadir una entrada a animatedPortraits.dat."""

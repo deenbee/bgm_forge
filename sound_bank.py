@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Optional
 
 from config import bank_path, BANK_VERSION
+from safe_write import write_text
 
 
 @dataclass
@@ -88,7 +89,7 @@ class SoundBank:
                 for e in self.entries.values()
             ],
         }
-        p.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+        write_text(p, json.dumps(data, indent=2, ensure_ascii=False))
 
     def load(self, path: Path | None = None) -> None:
         p = path or bank_path()

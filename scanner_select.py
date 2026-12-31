@@ -20,7 +20,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
-from scanner import read_text_with_encoding
+from safe_write import save_lines, split_lines
+from scanner import decode_with_encoding, read_text_with_encoding
 
 
 # Secciones que contienen referencias a stages
@@ -360,7 +361,7 @@ def parse_select_def_detailed(path: Path) -> tuple[list[CharEntry], list[ExtraEn
     if text and text[0] == "\ufeff":
         text = text[1:]
     current_section = ""
-    for line in text.splitlines():
+    for line in split_lines(text):
         raw = line.rstrip()
         stripped = raw.strip()
         if not stripped:
@@ -500,19 +501,20 @@ def write_select_def(
     path: Path,
     char_entries: list[CharEntry],
     extra_entries: list[ExtraEntry],
-) -> None:
+) -> bool:
     """Reescribe select.def con los datos actualizados.
     Preserva secciones y lineas que no estan en las listas."""
     if not path:
-        return
-    text, _enc, _le = read_text_with_encoding(path)
+        return False
+    raw_bytes = path.read_bytes()
+    text, encoding, line_ending = decode_with_encoding(raw_bytes)
     if text and text[0] == "\ufeff":
         text = text[1:]
     current_section = ""
     out_lines: list[str] = []
     char_idx = 0
     extra_idx = 0
-    for line in text.splitlines():
+    for line in split_lines(text):
         raw = line.rstrip()
         stripped = raw.strip()
         m_sec = re.match(r"^\s*\[([^\]]+)\]\s*$", stripped) if stripped else None
@@ -569,10 +571,7 @@ def write_select_def(
         for i in range(extra_idx, len(extra_entries)):
             out_lines.insert(insert_at, _build_extra_line(extra_entries[i]))
             insert_at += 1
-    try:
-        path.write_text("\n".join(out_lines), encoding="utf-8")
-    except OSError:
-        pass
+    return save_lines(path, out_lines, text, encoding, line_ending, expected=raw_bytes)
 
 
 # ----------------------------------------------------------------------------
@@ -603,7 +602,7 @@ def parse_select_def_chars(path: Path) -> list[CharMgrEntry]:
     if text and text[0] == "\ufeff":
         text = text[1:]
     current_section = ""
-    for line in text.splitlines():
+    for line in split_lines(text):
         raw = line.rstrip()
         stripped = raw.strip()
         if not stripped:
@@ -694,17 +693,18 @@ def _build_char_mgr_line(entry: CharMgrEntry) -> str:
     return line
 
 
-def write_select_def_chars(path: Path, entries: list[CharMgrEntry]) -> None:
+def write_select_def_chars(path: Path, entries: list[CharMgrEntry]) -> bool:
     """Reescribe solo la seccion [Characters] de select.def con los datos actualizados."""
     if not path:
-        return
-    text, _enc, _le = read_text_with_encoding(path)
+        return False
+    raw_bytes = path.read_bytes()
+    text, encoding, line_ending = decode_with_encoding(raw_bytes)
     if text and text[0] == "\ufeff":
         text = text[1:]
     current_section = ""
     out_lines: list[str] = []
     char_idx = 0
-    for line in text.splitlines():
+    for line in split_lines(text):
         raw = line.rstrip()
         stripped = raw.strip()
         m_sec = re.match(r"^\s*\[([^\]]+)\]\s*$", stripped) if stripped else None
@@ -747,7 +747,4 @@ def write_select_def_chars(path: Path, entries: list[CharMgrEntry]) -> None:
         for i in range(char_idx, len(entries)):
             out_lines.insert(insert_at, _build_char_mgr_line(entries[i]))
             insert_at += 1
-    try:
-        path.write_text("\n".join(out_lines), encoding="utf-8")
-    except OSError:
-        pass
+    return save_lines(path, out_lines, text, encoding, line_ending, expected=raw_bytes)

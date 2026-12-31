@@ -5,6 +5,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
+from safe_write import save_lines
+from scanner import decode_with_encoding, read_text_with_encoding
+
 _SECTION_RE = re.compile(r"^\s*\[([^\]]+)\]\s*(?:;.*)?$")
 _KV_RE = re.compile(r"^\s*(\w[\w.]*)\s*=\s*(.*?)\s*$")
 
@@ -53,7 +56,7 @@ def parse_mugenhook(path: Path) -> dict[str, list[tuple[str, str, str]]]:
     result: dict[str, list[tuple[str, str, str]]] = {}
     if not path or not path.is_file():
         return result
-    text = path.read_text(encoding="utf-8", errors="replace")
+    text, _enc, _le = read_text_with_encoding(path)
     current_section = ""
     pending_comment: list[str] = []
     for line in text.splitlines():
@@ -98,7 +101,7 @@ def parse_sound_ann(path: Path, mode: int = 0) -> list[SoundAnnEntry]:
     result: list[SoundAnnEntry] = []
     if not path or not path.is_file():
         return result
-    text = path.read_text(encoding="utf-8", errors="replace")
+    text, _enc, _le = read_text_with_encoding(path)
     line_re = _ANN_LINE_RE_M1 if mode == 1 else _ANN_LINE_RE_M0
     for line in text.splitlines():
         stripped = line.strip()
@@ -159,7 +162,7 @@ def parse_animated_portraits(path: Path, mode: int = 0) -> list[AnimPortraitEntr
     result: list[AnimPortraitEntry] = []
     if not path or not path.is_file():
         return result
-    text = path.read_text(encoding="utf-8", errors="replace")
+    text, _enc, _le = read_text_with_encoding(path)
     for line in text.splitlines():
         stripped = line.strip()
         if not stripped or stripped.startswith(";"):
@@ -199,12 +202,10 @@ def parse_animated_portraits(path: Path, mode: int = 0) -> list[AnimPortraitEntr
     return result
 
 
-def write_animated_portraits(path: Path, entries: list[AnimPortraitEntry], mode: int) -> None:
+def write_animated_portraits(path: Path, entries: list[AnimPortraitEntry], mode: int) -> bool:
     """Escribe animatedPortraits.dat preservando comentarios."""
-    try:
-        original = path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        original = ""
+    raw_bytes = path.read_bytes()
+    original, encoding, line_ending = decode_with_encoding(raw_bytes)
     lines: list[str] = []
     for line in original.splitlines():
         stripped = line.strip()
@@ -221,10 +222,7 @@ def write_animated_portraits(path: Path, entries: list[AnimPortraitEntry], mode:
             parts.append(str(e.scale_x).replace(".0", "") if str(e.scale_x).endswith(".0") else str(e.scale_x))
             parts.append(str(e.scale_y).replace(".0", "") if str(e.scale_y).endswith(".0") else str(e.scale_y))
         lines.append(" ".join(parts))
-    try:
-        path.write_text("\n".join(lines), encoding="utf-8")
-    except OSError:
-        pass
+    return save_lines(path, lines, original, encoding, line_ending, expected=raw_bytes)
 
 
 # ---------------------------------------------------------------------------
@@ -252,7 +250,7 @@ def parse_variations(path: Path) -> list[VariationEntry]:
     result: list[VariationEntry] = []
     if not path or not path.is_file():
         return result
-    text = path.read_text(encoding="utf-8", errors="replace")
+    text, _enc, _le = read_text_with_encoding(path)
     pending_comment = ""
     for line in text.splitlines():
         stripped = line.strip()
@@ -276,15 +274,14 @@ def parse_variations(path: Path) -> list[VariationEntry]:
     return result
 
 
-def write_variations(path: Path, entries: list[VariationEntry]) -> None:
+def write_variations(path: Path, entries: list[VariationEntry]) -> bool:
     """Escribe variations.dat. Por cada entrada: ;comment (si existe) + datos."""
+    raw_bytes = path.read_bytes()
+    original, encoding, line_ending = decode_with_encoding(raw_bytes)
     out: list[str] = []
     for e in entries:
         if e.comment:
             out.append(f"; {e.comment}")
         parts = [str(e.row), str(e.col), str(e.vari_count)] + [str(x) for x in e.next_ids]
         out.append(" ".join(parts))
-    try:
-        path.write_text("\n".join(out), encoding="utf-8")
-    except OSError:
-        pass
+    return save_lines(path, out, original, encoding, line_ending, expected=raw_bytes)

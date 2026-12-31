@@ -23,9 +23,11 @@ from __future__ import annotations
 
 import hashlib
 import re
-import shutil
 from pathlib import Path
 from typing import Optional
+
+import path_cache
+from safe_write import copy_file
 
 
 # Tamano del hash usado para diferenciar juegos con el mismo nombre de carpeta
@@ -47,7 +49,7 @@ def _sanitize_name(name: str) -> str:
 
 def _short_hash(path: Path) -> str:
     """Hash SHA256 truncado del path absoluto y normalizado."""
-    norm = str(path.resolve()).encode("utf-8", errors="replace").lower()
+    norm = str(path_cache.resolve(path)).encode("utf-8", errors="replace").lower()
     return hashlib.sha256(norm).hexdigest()[:_HASH_LEN]
 
 
@@ -70,7 +72,7 @@ def _relative_to_mugen(def_path: Path, mugen_root: Optional[Path]) -> Path:
     if mugen_root is None:
         return Path(def_path.name)
     try:
-        return def_path.resolve().relative_to(mugen_root.resolve())
+        return path_cache.relative_to(def_path, mugen_root)
     except (ValueError, OSError):
         return Path(def_path.name)
 
@@ -107,7 +109,7 @@ def ensure_backup(
     bak = backup_path(def_path, backup_root, mugen_root)
     if not bak.exists():
         bak.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(def_path, bak)
+        copy_file(def_path, bak)
     return bak
 
 
@@ -129,7 +131,7 @@ def restore_backup(
     bak = backup_path(def_path, backup_root, mugen_root)
     if not bak.exists():
         return False
-    shutil.copy2(bak, def_path)
+    copy_file(bak, def_path)
     return True
 
 
@@ -171,6 +173,6 @@ def migrate_legacy_backups(
         if dest.exists():
             continue
         dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(legacy, dest)
+        copy_file(legacy, dest)
         count += 1
     return count

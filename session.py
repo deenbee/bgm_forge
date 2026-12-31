@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Optional
 
 from config import SESSION_FILE, session_path
+from safe_write import write_text
 
 
 @dataclass
@@ -120,10 +121,7 @@ def save_session(data: SessionData, root: Path | str | None = None) -> None:
     copia especifica en sound/bgm_forge_session.json de ese juego.
     """
     try:
-        SESSION_FILE.write_text(
-            json.dumps(asdict(data), indent=2, ensure_ascii=False),
-            encoding="utf-8",
-        )
+        write_text(SESSION_FILE, json.dumps(asdict(data), indent=2, ensure_ascii=False))
     except OSError:
         pass
     # Copia por juego
@@ -139,10 +137,7 @@ def save_session(data: SessionData, root: Path | str | None = None) -> None:
         try:
             target = session_path(game_root)
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(
-                json.dumps(asdict(data), indent=2, ensure_ascii=False),
-                encoding="utf-8",
-            )
+            write_text(target, json.dumps(asdict(data), indent=2, ensure_ascii=False))
         except OSError:
             pass
 
