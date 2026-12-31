@@ -15,6 +15,8 @@ import time
 from pathlib import Path
 from typing import Callable, Optional
 
+from i18n import I18n
+
 _BOMS = {
     "utf-8-sig": b"\xef\xbb\xbf",
     "utf-16-le": b"\xff\xfe",
@@ -81,7 +83,7 @@ def write_bytes(path: Path, data: bytes, expected: Optional[bytes] = None) -> No
     lanza FileChangedError sin escribir nada."""
     target = Path(os.path.realpath(path))
     if target.exists() and not os.access(target, os.W_OK):
-        raise PermissionError(13, "Fichero de solo lectura", str(target))
+        raise PermissionError(13, I18n.instance().t("file_readonly"), str(target))
     fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=".bgmforge_", suffix=".tmp")
     try:
         with os.fdopen(fd, "wb") as f:
@@ -89,7 +91,7 @@ def write_bytes(path: Path, data: bytes, expected: Optional[bytes] = None) -> No
             f.flush()
             os.fsync(f.fileno())
         if expected is not None and target.read_bytes() != expected:
-            raise FileChangedError(f"El fichero cambio en disco mientras se editaba: {target}")
+            raise FileChangedError(I18n.instance().t("file_changed", target))
         _replace(tmp, target)
     except BaseException:
         try:

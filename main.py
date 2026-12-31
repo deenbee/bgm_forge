@@ -28,6 +28,7 @@ from PIL import Image, ImageTk
 import path_cache
 import safe_write
 from audio_player import AudioPlayer
+from audio_tags import META_FIELDS, read_summary
 from backup import ensure_backup, game_id, has_backup, migrate_legacy_backups
 from config import APP_NAME, APP_VERSION, AVAILABLE_LANGS, BACKUP_ROOT, DEFAULT_LANG, ORIGINAL_LOCALCOORD, SETTINGS_FILE, VOLUME_MAX, VOLUME_MIN, VOLUME_DEFAULT, bank_path
 from i18n import I18n
@@ -158,9 +159,14 @@ def _set_window_icon(root: tk.Tk, icon_path: Path | None) -> None:
     suffix = icon_path.suffix.lower()
     if suffix in {".png", ".gif", ".ppm", ".pgm", ".pbm", ".bmp"}:
         try:
-            photo = tk.PhotoImage(file=str(icon_path))
-            root.iconphoto(True, photo)
-            root._app_icon_photo = photo
+            # Todos los tamanos: asi Windows no reduce el de 256 px para la barra
+            paths = [icon_path] + [p for p in sorted(icon_path.parent.glob("app-*.png")) if p != icon_path]
+            photos = [tk.PhotoImage(file=str(p)) for p in paths]
+            root.iconphoto(True, *photos)   # por defecto, para los dialogos
+            # Tambien directo a la ventana: el "por defecto" no avisa a la barra
+            # de tareas, que se quedaba con la pluma de Tkinter
+            root.iconphoto(False, *photos)
+            root._app_icon_photo = photos
             return
         except (tk.TclError, AttributeError, OSError, TypeError):
             pass
@@ -398,7 +404,7 @@ class SoundDialog(tk.Toplevel):
         files = filedialog.askopenfilenames(
             title=I18n.instance().t("bank_browse_path"),
             initialdir=initial,
-            filetypes=[("Audio", "*.mp3 *.ogg *.wav"), ("Todos", "*.*")],
+            filetypes=[("Audio", "*.mp3 *.ogg *.wav"), (I18n.instance().t("files_all"), "*.*")],
         )
         if not files:
             return
@@ -1532,8 +1538,9 @@ class App:
         self.lbl_gc_status = ttk.Label(top, text="")
         self.lbl_gc_status.pack(side="left", padx=5)
 
-        ttk.Button(top, text=t.t("sc_reload"), command=self._load_grid_config
-                   ).pack(side="right", padx=5)
+        btn_gc_reload = ttk.Button(top, command=self._load_grid_config)
+        self._i18n(btn_gc_reload, "sc_reload")
+        btn_gc_reload.pack(side="right", padx=5)
 
         # Canvas + scrollbar para las filas
         canvas = tk.Canvas(parent, borderwidth=0, highlightthickness=0)
@@ -1568,7 +1575,7 @@ class App:
             w.destroy()
 
         if not entries:
-            ttk.Label(self._gc_inner, text="[Select Info] section not found.").pack()
+            ttk.Label(self._gc_inner, text=I18n.instance().t("select_info_missing")).pack()
             return
 
         self.lbl_gc_status.configure(
@@ -2555,10 +2562,10 @@ class App:
                 default_norm = self._get_default_lc_norm()
                 default_disp = self._get_default_lc_display()
                 if norm_w != default_norm:
-                    lc_disp = lc_w if lc_w else "vacío"
-                    tip = f"Warning: localcoord {lc_disp} != {default_disp} - Pertenece a: " + ", ".join(uniq)
+                    lc_disp = lc_w if lc_w else I18n.instance().t("empty_value")
+                    tip = I18n.instance().t("lc_warning", lc_disp, default_disp) + " - " + I18n.instance().t("belongs_to", ", ".join(uniq))
                 else:
-                    tip = "Pertenece a: " + ", ".join(uniq)
+                    tip = I18n.instance().t("belongs_to", ", ".join(uniq))
                 # mostrar en posicion X del puntero para no salir de pantalla
                 self._hide_tooltip()
                 try:
@@ -2956,7 +2963,7 @@ class App:
         # si habia origen cargado, recargar comparacion
         if self.var_import_source.get().strip():
             self._load_import_dest()
-        msg = f"Movidos {moved} fichero(s) a {deleted_root}"
+        msg = t.t("import_moved", moved, deleted_root)
         if errors:
             msg += "\n" + "\n".join(errors)
         self._import_info_var.set(msg)
@@ -3057,7 +3064,7 @@ class App:
             dst_def = dst_dir / src_def.name
             audio_ok, overwrite_audio = self._copy_stage_audio(src_def, dst_def, overwrite_audio)
             if not audio_ok:
-                errors.append(t.t("import_copy_error", src_def.name, "audio copy failed"))
+                errors.append(t.t("import_copy_error", src_def.name, t.t("import_audio_failed")))
         if copied:
             # Preguntar si agregar a [ExtraStages]
             if messagebox.askyesno(t.t("app_title"), t.t("import_ask_extra", copied)):
@@ -3188,7 +3195,7 @@ class App:
         t = I18n.instance()
         dest_stages = self.mugen_root / "stages" if self.mugen_root else None
         if not dest_stages or not dest_stages.is_dir():
-            self._last_copy_error = "No destination folder"
+            self._last_copy_error = t.t("no_dest_folder")
             return False
         # Calcular subcarpeta relativa desde la raiz origen
         src_root = Path(self.var_import_source.get().strip())
@@ -3398,6 +3405,7 @@ class App:
         lang = self.var_lang.get()
         if lang == I18n.instance().lang():
             return
+        self._prev_lang = I18n.instance().lang()
         I18n.instance().set_lang(lang)
         self.settings["lang"] = lang
         _save_settings(self.settings)
@@ -3425,6 +3433,10 @@ class App:
                     widget["text"] = t.t(key)
             except tk.TclError:
                 pass
+        self._refresh_status_labels()
+        for col, key, _w, _a in self._system_headings:
+            self.system_tree.heading(col, text=t.t(key))
+        self.ann_tree.heading("name", text=t.t("char_col_character"))
         # Refrescar tablas
         self._apply_filter()
         self._refresh_bank_table()
@@ -3459,6 +3471,22 @@ class App:
         if hasattr(self, "_filter_import_source"):
             self._filter_import_source()
 
+    def _refresh_status_labels(self) -> None:
+        """Traduce las etiquetas de estado, que no tienen una clave fija."""
+        i18n = I18n.instance()
+        old = getattr(self, "_prev_lang", i18n.lang())
+        labels = [self.lbl_system_status, self.lbl_gc_status, self.lbl_hook_status,
+                  self.lbl_sm_status, self.lbl_cm_status, self.lbl_select_status,
+                  self.lbl_var_status]
+        for frame in (self._hook_inner, self._sm_char_inner, self._gc_inner):
+            labels.extend(w for w in frame.winfo_children() if isinstance(w, ttk.Label))
+        for lbl in labels:
+            text = str(lbl.cget("text"))
+            if text:
+                lbl.configure(text=i18n.retranslate(text, old))
+        for var in (self.var_status, self._import_info_var):
+            var.set(i18n.retranslate(var.get(), old))
+
     def _i18n(self, widget: tk.Widget, key: str, *args) -> None:
         """Marca un widget para refresco de texto automatico al cambiar idioma."""
         t = I18n.instance()
@@ -3475,7 +3503,8 @@ class App:
         t = I18n.instance()
 
         # ---- Marco superior: seleccion de carpetas ----
-        top = ttk.LabelFrame(parent, text=t.t("folders"))
+        top = ttk.LabelFrame(parent)
+        self._i18n(top, "folders")
         top.pack(fill="x", padx=5, pady=5)
 
         self.var_info_name = tk.StringVar()
@@ -3745,7 +3774,8 @@ class App:
     # ====================================================================
     def _build_apply_panel(self, parent: ttk.Frame) -> None:
         t = I18n.instance()
-        frame = ttk.LabelFrame(parent, text=t.t("apply_panel_title"))
+        frame = ttk.LabelFrame(parent)
+        self._i18n(frame, "apply_panel_title")
         frame.pack(fill="x", padx=5, pady=(0, 5))
         self._i18n_widgets_apply_frame = frame
 
@@ -3903,6 +3933,7 @@ class App:
             le_frame, text=t.t("loopend_eof"),
             variable=self.var_loopend_eof, command=self._on_loopend_eof_change,
         )
+        self._i18n(self.chk_loopend_eof, "loopend_eof")
         self.chk_loopend_eof.pack(side="left", padx=(2, 0))
 
         fields_frame.columnconfigure(1, weight=1)
@@ -4025,7 +4056,7 @@ class App:
         f = filedialog.askopenfilename(
             title=I18n.instance().t("browse"),
             initialdir=initial,
-            filetypes=[("Audio", "*.mp3 *.ogg *.wav"), ("Todos", "*.*")],
+            filetypes=[("Audio", "*.mp3 *.ogg *.wav"), (I18n.instance().t("files_all"), "*.*")],
         )
         if f:
             p = Path(f)
@@ -4967,7 +4998,7 @@ class App:
         f = filedialog.askopenfilename(
             title=t.t("show_select_check"),
             initialdir=initial,
-            filetypes=[("select.def", "select.def SELECT.def *.def"), ("All", "*.*")],
+            filetypes=[("select.def", "select.def SELECT.def *.def"), (I18n.instance().t("files_all"), "*.*")],
         )
         if not f:
             return
@@ -5016,7 +5047,7 @@ class App:
         except OSError as e:
             messagebox.showerror(
                 I18n.instance().t("warning"),
-                f"No se pudo abrir la carpeta: {e}",
+                I18n.instance().t("open_folder_error", e),
             )
 
     def _migrate_legacy_backups(self) -> None:
@@ -5173,7 +5204,7 @@ class App:
         f = filedialog.askopenfilename(
             title=t.t("show_select_check"),
             initialdir=initial,
-            filetypes=[("select.def", "select.def SELECT.def *.def"), ("All", "*.*")],
+            filetypes=[("select.def", "select.def SELECT.def *.def"), (I18n.instance().t("files_all"), "*.*")],
         )
         if not f:
             return
@@ -5222,7 +5253,7 @@ class App:
         except OSError as e:
             messagebox.showerror(
                 I18n.instance().t("warning"),
-                f"No se pudo abrir la carpeta: {e}",
+                I18n.instance().t("open_folder_error", e),
             )
 
     def _update_select_column_visibility(self) -> None:
@@ -5967,7 +5998,8 @@ class App:
         self.lbl_system_status.grid(row=2, column=0, columnspan=2, sticky="w", padx=5, pady=(0, 5))
 
         # --- Tabla de slots ---
-        table_frame = ttk.LabelFrame(left, text=t.t("system_slots_title"))
+        table_frame = ttk.LabelFrame(left)
+        self._i18n(table_frame, "system_slots_title")
         table_frame.grid(row=1, column=0, sticky="nsew", padx=0, pady=5)
         table_frame.columnconfigure(0, weight=1)
         table_frame.rowconfigure(0, weight=1)
@@ -5976,16 +6008,17 @@ class App:
         self.system_tree = ttk.Treeview(
             table_frame, columns=cols, show="headings", selectmode="extended"
         )
-        for col, label, width, anchor in [
-            ("check", t.t("col_check"), 40, "center"),
-            ("slot", t.t("system_col_slot"), 80, "w"),
-            ("bgm",  t.t("system_col_bgm"), 280, "w"),
-            ("vol",  t.t("col_vol"), 60, "center"),
-            ("loop", t.t("system_col_loop"), 60, "center"),
-            ("lS",   t.t("col_ls"), 80, "center"),
-            ("lE",   t.t("col_le"), 80, "center"),
-        ]:
-            self.system_tree.heading(col, text=label)
+        self._system_headings = [
+            ("check", "col_check", 40, "center"),
+            ("slot", "system_col_slot", 80, "w"),
+            ("bgm",  "system_col_bgm", 280, "w"),
+            ("vol",  "col_vol", 60, "center"),
+            ("loop", "system_col_loop", 60, "center"),
+            ("lS",   "col_ls", 80, "center"),
+            ("lE",   "col_le", 80, "center"),
+        ]
+        for col, key, width, anchor in self._system_headings:
+            self.system_tree.heading(col, text=t.t(key))
             self.system_tree.column(col, width=width, anchor=anchor)
         self.system_tree.grid(row=0, column=0, sticky="nsew")
 
@@ -6005,7 +6038,8 @@ class App:
         self.var_sys_loop = tk.IntVar(value=1)
         self.var_sys_no_music = tk.BooleanVar(value=False)
 
-        apply_frame = ttk.LabelFrame(left, text=t.t("audio_source"))
+        apply_frame = ttk.LabelFrame(left)
+        self._i18n(apply_frame, "audio_source")
         apply_frame.grid(row=2, column=0, sticky="ew", padx=0, pady=5)
         apply_frame.columnconfigure(2, weight=1)
 
@@ -6080,7 +6114,8 @@ class App:
         self._on_sys_no_music_change()
 
         # --- Columna derecha: parametros de sonido (snd) con scroll ---
-        self._snd_frame = ttk.LabelFrame(parent, text=t.t("system_sound_params"))
+        self._snd_frame = ttk.LabelFrame(parent)
+        self._i18n(self._snd_frame, "system_sound_params")
         self._snd_frame.grid(row=0, column=1, rowspan=3, sticky="nsew",
                              padx=(2, 5), pady=5)
         self._snd_frame.columnconfigure(0, weight=1)
@@ -6222,7 +6257,7 @@ class App:
         f = filedialog.askopenfilename(
             title=t.t("system_file_label"),
             initialdir=initial,
-            filetypes=[("System.def", "system.def System.def *.def"), ("All", "*.*")],
+            filetypes=[("System.def", "system.def System.def *.def"), (I18n.instance().t("files_all"), "*.*")],
         )
         if not f:
             return
@@ -6604,11 +6639,14 @@ class App:
     # ====================================================================
     def _build_bank_tab(self, parent: ttk.Frame) -> None:
         t = I18n.instance()
-        table_frame = ttk.LabelFrame(parent, text=t.t("bank_title"))
+        table_frame = ttk.LabelFrame(parent)
+        self._i18n(table_frame, "bank_title")
         table_frame.pack(fill="both", expand=True, padx=5, pady=5)
         self._i18n_widgets_bank_frame = table_frame
 
-        cols = ("id", "path", "group", "format", "meta", "date", "loopstart", "loopend", "inc", "ok")
+        cols = ("id", "path", "group", "format", "meta", "date", "loopstart", "loopend", "inc", "ok",
+                "tag_title", "tag_artist", "tag_album", "tag_genre", "tag_year", "tag_track",
+                "tag_comment", "tag_extras")
         self.bank_tree = ttk.Treeview(
             table_frame, columns=cols, show="headings", selectmode="extended"
         )
@@ -6619,23 +6657,37 @@ class App:
             ("path",  "col_path",   290, "w"),
             ("group", "col_group",   60, "center"),
             ("format","col_format",  70, "center"),
-            ("meta",  "col_meta",    70, "center"),
+            ("meta",  "col_meta",    85, "center"),
             ("date",  "col_date",   130, "w"),
             ("loopstart", "col_loopstart", 90, "center"),
             ("loopend",   "col_loopend",   90, "center"),
             ("inc",   "col_included", 80, "center"),
-            ("ok",    "col_ok",      40, "center"),
+            ("ok",    "col_ok",      65, "center"),
+            # Metadatos: mismas etiquetas que el editor (sin los dos puntos)
+            ("tag_title",   "meta_field_title",   200, "w"),
+            ("tag_artist",  "meta_field_artist",  150, "w"),
+            ("tag_album",   "meta_field_album",   150, "w"),
+            ("tag_genre",   "meta_field_genre",   100, "w"),
+            ("tag_year",    "meta_field_year",     60, "center"),
+            ("tag_track",   "meta_field_track",    60, "center"),
+            ("tag_comment", "meta_field_comment", 220, "w"),
+            ("tag_extras",  "meta_extras",        220, "w"),
         ]
         for col, key, width, anchor in bank_headings:
-            self.bank_tree.heading(col, text=t.t(key),
+            self.bank_tree.heading(col, text=t.t(key).rstrip(":"),
                                    command=lambda c=col: self._sort_bank_tree(c))
-            self.bank_tree.column(col, width=width, anchor=anchor)
+            # Sin stretch: si no caben, se desplazan en vez de encogerse
+            self.bank_tree.column(col, width=width, anchor=anchor, stretch=False)
         self._bank_headings = bank_headings
-        self.bank_tree.pack(side="left", fill="both", expand=True)
 
         sb = ttk.Scrollbar(table_frame, orient="vertical", command=self.bank_tree.yview)
-        self.bank_tree.configure(yscrollcommand=sb.set)
-        sb.pack(side="right", fill="y")
+        sb_x = ttk.Scrollbar(table_frame, orient="horizontal", command=self.bank_tree.xview)
+        self.bank_tree.configure(yscrollcommand=sb.set, xscrollcommand=sb_x.set)
+        table_frame.rowconfigure(0, weight=1)
+        table_frame.columnconfigure(0, weight=1)
+        self.bank_tree.grid(row=0, column=0, sticky="nsew")
+        sb.grid(row=0, column=1, sticky="ns")
+        sb_x.grid(row=1, column=0, sticky="ew")
         self.bank_tree.bind("<<TreeviewSelect>>", lambda e: (
             self._update_bank_buttons(), self._update_bank_status()))
         self.bank_tree.bind("<Button-3>", self._bank_context_menu)
@@ -6731,8 +6783,8 @@ class App:
                     return (1, "")
                 return (0, v)
             items.sort(key=sort_key, reverse=self._bank_sort_rev)
-        # Columnas numericas: loopstart, loopend
-        elif col_id in ("loopstart", "loopend"):
+        # Columnas numericas
+        elif col_id in ("loopstart", "loopend", "tag_year", "tag_track"):
             def sort_key(t):
                 v = t[0].strip()
                 try:
@@ -6829,10 +6881,9 @@ class App:
             else:
                 date_str = ""
             ext = Path(e.path).suffix.lstrip(".").upper()
+            meta: dict[str, str] = {}
             if available:
-                from audio_tags import has_tags as _bank_has_tags
-
-                _has = _bank_has_tags(resolved)
+                _has, meta = read_summary(resolved)
                 if _has is True:
                     meta_text = t.t("included_yes")
                 elif _has is False:
@@ -6859,12 +6910,13 @@ class App:
             g = e.group
             iid = self.bank_tree.insert(
                 "", "end", iid=sid,
-                values=(e.id, e.path, g, ext, meta_text, date_str, e.loopstart, e.loopend, inc_text, mark),
+                values=(e.id, e.path, g, ext, meta_text, date_str, e.loopstart, e.loopend, inc_text, mark,
+                        *(meta.get(k, "") for k in (*META_FIELDS, "extras"))),
                 tags=tuple(tags),
             )
         # Refrescar headings y re-aplicar sort si habia
         for col, key, _w, _a in self._bank_headings:
-            self.bank_tree.heading(col, text=t.t(key),
+            self.bank_tree.heading(col, text=t.t(key).rstrip(":"),
                                    command=lambda c=col: self._sort_bank_tree(c))
         if self._bank_sort_key:
             self._sort_bank_tree(self._bank_sort_key, toggle=False)
@@ -7120,7 +7172,7 @@ class App:
         files = filedialog.askopenfilenames(
             title=t.t("bank_add"),
             initialdir=initial,
-            filetypes=[("Audio", "*.mp3 *.ogg *.wav"), ("Todos", "*.*")],
+            filetypes=[("Audio", "*.mp3 *.ogg *.wav"), (I18n.instance().t("files_all"), "*.*")],
         )
         if not files:
             return
@@ -7455,12 +7507,11 @@ class App:
         # Botones del formulario
         btn_frame = ttk.Frame(right_frame)
         btn_frame.grid(row=2, column=0, columnspan=3, sticky="ew", pady=(2, 4))
-        ttk.Button(btn_frame, text="Agregar",
-                   command=self._add_ann_entry).pack(side="left", padx=2)
-        ttk.Button(btn_frame, text="Editar",
-                   command=self._edit_ann_entry).pack(side="left", padx=2)
-        ttk.Button(btn_frame, text="Eliminar",
-                   command=self._delete_ann_entry).pack(side="left", padx=2)
+        for key, cmd in (("add", self._add_ann_entry), ("edit", self._edit_ann_entry),
+                         ("delete", self._delete_ann_entry)):
+            btn_ann = ttk.Button(btn_frame, command=cmd)
+            self._i18n(btn_ann, key)
+            btn_ann.pack(side="left", padx=2)
 
         # --- Botones inferiores generales ---
         btns = ttk.Frame(parent)
@@ -7478,11 +7529,11 @@ class App:
 
         right_side = ttk.Frame(btns)
         right_side.grid(row=0, column=1, sticky="e")
-        tk.Button(right_side, text="Editar soundAnn.dat",
-                  command=self._edit_soundann,
-                  foreground="red").pack(side="left", padx=2)
-        btn_save = ttk.Button(right_side, text=t.t("save"),
-                              command=self._save_mugen_hook_all)
+        btn_edit_ann = tk.Button(right_side, command=self._edit_soundann, foreground="red")
+        self._i18n(btn_edit_ann, "edit_soundann")
+        btn_edit_ann.pack(side="left", padx=2)
+        btn_save = ttk.Button(right_side, command=self._save_mugen_hook_all)
+        self._i18n(btn_save, "save")
         btn_save.pack(side="right", padx=4)
 
     def _auto_detect_mugenhook(self) -> None:
@@ -7526,12 +7577,12 @@ class App:
             n = sum(len(v) for v in self._hook_data.values())
             parts.append(f"mugenhook: {n} params")
         else:
-            parts.append("mugenhook: no encontrado")
+            parts.append(t.t("file_status_missing", "mugenhook"))
         if ap:
             n2 = len(self._ann_data)
             parts.append(f"soundAnn: {n2} chars")
         else:
-            parts.append("soundAnn: no encontrado")
+            parts.append(t.t("file_status_missing", "soundAnn"))
         fg = "green" if p or ap else "orange"
         self.lbl_hook_status.configure(text=" | ".join(parts), foreground=fg)
 
@@ -7544,7 +7595,7 @@ class App:
         self._hook_save_vars.clear()
         data: dict[str, list[tuple[str, str, str]]] = getattr(self, "_hook_data", {})
         if not data:
-            ttk.Label(self._hook_inner, text="(no hay datos)").grid(
+            ttk.Label(self._hook_inner, text=I18n.instance().t("no_data")).grid(
                 row=0, column=0, padx=5, pady=5)
             return
         self._build_entries_from_data(self._hook_inner, data, self._hook_save_vars)
@@ -7554,7 +7605,7 @@ class App:
         self._ann_mode = mode
         if mode == 1:
             cols = [
-                ("name", "Character",    120, "w"),
+                ("name", I18n.instance().t("char_col_character"), 120, "w"),
                 ("id1",  "CharID",        50, "center"),
                 ("id2",  "",               0, "center"),  # oculta
                 ("group","Group",         50, "center"),
@@ -7565,7 +7616,7 @@ class App:
             self.ann_tree.configure(displaycolumns=("name", "id1", "group", "idx", "p2grp", "p2idx"))
         else:
             cols = [
-                ("name", "Character",    120, "w"),
+                ("name", I18n.instance().t("char_col_character"), 120, "w"),
                 ("id1",  "Row",           40, "center"),
                 ("id2",  "Col",           40, "center"),
                 ("group","Group",         50, "center"),
@@ -7661,7 +7712,7 @@ class App:
         """Muestra un dialogo para agregar una nueva entrada a soundAnn.dat."""
         t = I18n.instance()
         dlg = tk.Toplevel(self.root)
-        dlg.title("Agregar entrada")
+        dlg.title(I18n.instance().t("entry_add_title"))
         dlg.transient(self.root)
         dlg.resizable(False, False)
 
@@ -7729,7 +7780,7 @@ class App:
             p2g = int(fvars["P2 Group:"].get())
             p2i = int(fvars["P2 Index:"].get())
         except ValueError:
-            messagebox.showwarning(t.t("warning"), "Valores numericos invalidos.")
+            messagebox.showwarning(t.t("warning"), t.t("invalid_numbers"))
             return
         data: list[SoundAnnEntry] = getattr(self, "_ann_data", [])
         data.append(SoundAnnEntry(
@@ -7755,7 +7806,7 @@ class App:
         e = data[iid]
         t = I18n.instance()
         dlg = tk.Toplevel(self.root)
-        dlg.title("Editar entrada")
+        dlg.title(I18n.instance().t("entry_edit_title"))
         dlg.transient(self.root)
         dlg.resizable(False, False)
 
@@ -7823,7 +7874,7 @@ class App:
             p2g = int(fvars["P2 Group:"].get())
             p2i = int(fvars["P2 Index:"].get())
         except ValueError:
-            messagebox.showwarning(t.t("warning"), "Valores numericos invalidos.")
+            messagebox.showwarning(t.t("warning"), t.t("invalid_numbers"))
             return
         data[iid] = SoundAnnEntry(
             row=row, col=col, group=grp, index=idx,
@@ -7846,7 +7897,7 @@ class App:
             return
         name = data[iid].name or f"Row {data[iid].row}"
         if not messagebox.askyesno(
-            "Confirmar", f"Eliminar entrada '{name}'?",
+            I18n.instance().t("confirm"), I18n.instance().t("entry_delete_confirm", name),
         ):
             return
         data.pop(iid)
@@ -8003,14 +8054,14 @@ class App:
         path_str = self.var_hook_path.get()
         if not path_str or not self._hook_save_vars:
             if not silent:
-                messagebox.showinfo(t.t("info"), "Sin cambios.")
+                messagebox.showinfo(t.t("info"), t.t("no_changes"))
             return
         if not self._save_ini_file(path_str, self._hook_save_vars):
             if not silent:
-                messagebox.showinfo(t.t("info"), "Sin cambios.")
+                messagebox.showinfo(t.t("info"), t.t("no_changes"))
             return
         if not silent:
-            messagebox.showinfo(t.t("app_title"), "mugenhook.ini guardado.")
+            messagebox.showinfo(t.t("app_title"), t.t("hook_saved"))
         self._auto_detect_mugenhook()
 
     def _save_ini_file(self, file_path: str, save_vars: dict[str, tk.StringVar]) -> bool:
@@ -8069,7 +8120,7 @@ class App:
         try:
             os.startfile(path_str)
         except OSError as e:
-            messagebox.showerror("Error", str(e))
+            messagebox.showerror(I18n.instance().t("error"), str(e))
 
     def _edit_soundann(self) -> None:
         """Abre soundAnn.dat con el programa predeterminado."""
@@ -8081,7 +8132,7 @@ class App:
         try:
             os.startfile(str(p))
         except OSError as e:
-            messagebox.showerror("Error", str(e))
+            messagebox.showerror(I18n.instance().t("error"), str(e))
 
     # ====================================================================
     # Stage Manager tab
@@ -8305,7 +8356,7 @@ class App:
         for w in self._sm_char_inner.winfo_children():
             w.destroy()
         if not self._sm_data_char:
-            ttk.Label(self._sm_char_inner, text="(no hay datos)").grid(
+            ttk.Label(self._sm_char_inner, text=I18n.instance().t("no_data")).grid(
                 row=0, column=0, padx=5, pady=5)
             return
         t = I18n.instance()
@@ -8351,7 +8402,7 @@ class App:
                 if not exists:
                     fg = "black"
                     bg = "red"
-                    tip = "Warning: ruta no encontrada"
+                    tip = I18n.instance().t("stage_path_missing")
                 else:
                     lc = _get_localcoord_for_extra(entry.stage, self.mugen_root)
                     norm = _normalize_localcoord(lc) if lc else ""
@@ -8364,8 +8415,8 @@ class App:
                     else:
                         fg = "orange"
                         bg = None
-                        lc_disp = lc if lc else "vacío"
-                        tip = f"Warning: localcoord {lc_disp} != {default_disp}"
+                        lc_disp = lc if lc else I18n.instance().t("empty_value")
+                        tip = I18n.instance().t("lc_warning", lc_disp, default_disp)
             if bg:
                 lbl_stage = tk.Label(row_frame, text=stage_text, font=("", 8), fg=fg, bg=bg)
             else:
@@ -8512,7 +8563,7 @@ class App:
             else:
                 exists = Path(entry.path).is_file()
             if not exists:
-                tip = "Warning: ruta no encontrada"
+                tip = I18n.instance().t("stage_path_missing")
             else:
                 lc = _get_localcoord_for_extra(entry.path, self.mugen_root)
                 norm = _normalize_localcoord(lc) if lc else ""
@@ -8521,8 +8572,8 @@ class App:
                 if norm == default_norm:
                     self._hide_tooltip()
                     return
-                lc_disp = lc if lc else "vacío"
-                tip = f"Warning: localcoord {lc_disp} != {default_disp}"
+                lc_disp = lc if lc else I18n.instance().t("empty_value")
+                tip = I18n.instance().t("lc_warning", lc_disp, default_disp)
             self._hide_tooltip()
             self._tooltip = tk.Toplevel(self.root)
             self._tooltip.wm_overrideredirect(True)
@@ -8551,9 +8602,9 @@ class App:
             if stages_dir.is_dir():
                 initial = str(stages_dir)
         f = filedialog.askopenfilename(
-            title="Select stage .def",
+            title=I18n.instance().t("select_stage_def"),
             initialdir=initial,
-            filetypes=[("Stage .def", "*.def"), ("All", "*.*")],
+            filetypes=[("Stage .def", "*.def"), (I18n.instance().t("files_all"), "*.*")],
         )
         if not f:
             return
@@ -8743,7 +8794,7 @@ class App:
         try:
             os.startfile(path_str)
         except OSError as e:
-            messagebox.showerror("Error", str(e))
+            messagebox.showerror(I18n.instance().t("error"), str(e))
 
     def _sm_add_extra(self) -> None:
         """Abre dialogo para buscar .def en stages/ y agrega varios a ExtraStages."""
@@ -8753,9 +8804,9 @@ class App:
             if stages_dir.is_dir():
                 initial = str(stages_dir)
         files = filedialog.askopenfilenames(
-            title="Select stage .def",
+            title=I18n.instance().t("select_stage_def"),
             initialdir=initial,
-            filetypes=[("Stage .def", "*.def"), ("All", "*.*")],
+            filetypes=[("Stage .def", "*.def"), (I18n.instance().t("files_all"), "*.*")],
         )
         if not files:
             return
@@ -8952,12 +9003,15 @@ class App:
 
         var_btns = ttk.Frame(var_frame)
         var_btns.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(2, 0))
-        ttk.Button(var_btns, text=t.t("char_manager_add"),
-                   command=self._cm_var_add).pack(side="left", padx=2)
-        ttk.Button(var_btns, text="Editar",
-                   command=self._cm_var_edit).pack(side="left", padx=2)
-        ttk.Button(var_btns, text=t.t("char_manager_remove"),
-                   command=self._cm_var_delete).pack(side="left", padx=2)
+        btn_var_add = ttk.Button(var_btns, command=self._cm_var_add)
+        self._i18n(btn_var_add, "char_manager_add")
+        btn_var_add.pack(side="left", padx=2)
+        btn_var_edit = ttk.Button(var_btns, command=self._cm_var_edit)
+        self._i18n(btn_var_edit, "edit")
+        btn_var_edit.pack(side="left", padx=2)
+        btn_var_del = ttk.Button(var_btns, command=self._cm_var_delete)
+        self._i18n(btn_var_del, "char_manager_remove")
+        btn_var_del.pack(side="left", padx=2)
         btn_var_edit_file = tk.Button(var_btns, text=t.t("var_edit_file"),
                                       foreground="red",
                                       command=self._cm_edit_variations_file)
@@ -9003,12 +9057,15 @@ class App:
 
         anim_btns = ttk.Frame(anim_frame)
         anim_btns.grid(row=2, column=0, columnspan=3, sticky="ew", pady=(4, 0))
-        ttk.Button(anim_btns, text=t.t("char_manager_add"),
-                   command=self._cm_anim_add).pack(side="left", padx=2)
-        ttk.Button(anim_btns, text="Editar",
-                   command=self._cm_anim_edit).pack(side="left", padx=2)
-        ttk.Button(anim_btns, text=t.t("char_manager_remove"),
-                   command=self._cm_anim_delete).pack(side="left", padx=2)
+        btn_anim_add = ttk.Button(anim_btns, command=self._cm_anim_add)
+        self._i18n(btn_anim_add, "char_manager_add")
+        btn_anim_add.pack(side="left", padx=2)
+        btn_anim_edit = ttk.Button(anim_btns, command=self._cm_anim_edit)
+        self._i18n(btn_anim_edit, "edit")
+        btn_anim_edit.pack(side="left", padx=2)
+        btn_anim_del = ttk.Button(anim_btns, command=self._cm_anim_delete)
+        self._i18n(btn_anim_del, "char_manager_remove")
+        btn_anim_del.pack(side="left", padx=2)
         btn_anim_edit_file = tk.Button(anim_btns, text=t.t("anim_edit_file"),
                                        foreground="red",
                                        command=self._cm_edit_animated_file)
@@ -9183,7 +9240,7 @@ class App:
         ttk.Label(hdr, text="", width=2).grid(row=0, column=1, padx=0)
         ttk.Label(hdr, text=t.t("char_manager_col_id"),
                   font=("", 8, "bold")).grid(row=0, column=2, padx=(2, 2))
-        ttk.Label(hdr, text="Character",
+        ttk.Label(hdr, text=t.t("char_col_character"),
                   font=("", 8, "bold")).grid(row=0, column=3, padx=2)
         ttk.Label(hdr, text=t.t("char_manager_col_order"),
                   font=("", 8, "bold")).grid(row=0, column=4, padx=(5, 2))
@@ -9389,7 +9446,7 @@ class App:
         try:
             os.startfile(path_str)
         except OSError as e:
-            messagebox.showerror("Error", str(e))
+            messagebox.showerror(I18n.instance().t("error"), str(e))
 
     def _cm_add_dialog(self) -> None:
         """Abre explorador en chars/ y agrega personaje al final con order=1."""
@@ -9677,7 +9734,7 @@ class App:
     def _cm_var_add(self) -> None:
         """Dialogo para anadir entrada a variations.dat."""
         dlg = tk.Toplevel(self.root)
-        dlg.title("Agregar variacion")
+        dlg.title(I18n.instance().t("var_add_title"))
         dlg.transient(self.root)
         dlg.resizable(False, False)
         t = I18n.instance()
@@ -9739,7 +9796,7 @@ class App:
             return
         e = self._cm_var_data[idx]
         dlg = tk.Toplevel(self.root)
-        dlg.title("Editar variacion")
+        dlg.title(I18n.instance().t("var_edit_title"))
         dlg.transient(self.root)
         dlg.resizable(False, False)
         t = I18n.instance()
@@ -9800,7 +9857,7 @@ class App:
             return
         t = I18n.instance()
         entry = self._cm_var_data[idx]
-        if not messagebox.askyesno(t.t("app_title"), f"Eliminar variacion Row {entry.row} Col {entry.col}?"):
+        if not messagebox.askyesno(t.t("app_title"), t.t("var_delete_confirm", entry.row, entry.col)):
             return
         self._cm_var_data.pop(idx)
         self._cm_save_variations()
@@ -9825,7 +9882,7 @@ class App:
         try:
             os.startfile(str(vp))
         except OSError as e:
-            messagebox.showerror("Error", str(e))
+            messagebox.showerror(I18n.instance().t("error"), str(e))
 
     # ---------- animatedPortraits.dat methods ----------
     def _cm_load_animated(self) -> None:
@@ -9895,7 +9952,7 @@ class App:
         """Dialogo para anadir una entrada a animatedPortraits.dat."""
         t = I18n.instance()
         dlg = tk.Toplevel(self.root)
-        dlg.title("Agregar entrada")
+        dlg.title(I18n.instance().t("entry_add_title"))
         dlg.transient(self.root)
         dlg.resizable(False, False)
         mode = self._cm_anim_mode
@@ -9991,7 +10048,7 @@ class App:
         t = I18n.instance()
 
         dlg = tk.Toplevel(self.root)
-        dlg.title("Editar entrada")
+        dlg.title(I18n.instance().t("entry_edit_title"))
         dlg.transient(self.root)
         dlg.resizable(False, False)
 
@@ -10083,7 +10140,7 @@ class App:
         t = I18n.instance()
         entry = self._cm_anim_data[idx]
         fn = entry.filename or f"ID {entry.rowcol}"
-        if not messagebox.askyesno(t.t("app_title"), f"Eliminar entrada '{fn}'?"):
+        if not messagebox.askyesno(t.t("app_title"), t.t("entry_delete_confirm", fn)):
             return
         self._cm_anim_data.pop(idx)
         self._cm_save_animated()
@@ -10099,7 +10156,7 @@ class App:
         try:
             os.startfile(str(ap))
         except OSError as e:
-            messagebox.showerror("Error", str(e))
+            messagebox.showerror(I18n.instance().t("error"), str(e))
 
     def _cm_refresh_texts(self) -> None:
         """Actualiza textos de Character Manager al cambiar idioma."""
@@ -10715,7 +10772,7 @@ class App:
         except Exception as e:
             self._cs_canvas.delete("all")
             self._cs_canvas.create_text(
-                10, 10, anchor="nw", text=f"Error: {e}",
+                10, 10, anchor="nw", text=f"{I18n.instance().t('error')}: {e}",
                 fill="red", font=("", 10))
 
     def _load_char_select(self) -> None:
@@ -10777,12 +10834,14 @@ def _arrow_imgs_to_tk(pil_dict: dict) -> dict[str, dict[str, tk.PhotoImage]]:
 
 def main() -> int:
     root = tk.Tk()
+    root.withdraw()  # no mostrarla hasta que tenga su icono
     root.geometry("1000x700")
     root.minsize(820, 560)
-    root.update_idletasks()
 
     icon_path = _find_app_icon_path()
     _set_window_icon(root, icon_path)
+    root.deiconify()
+    root.update_idletasks()
 
     app = App(root)
     root.update_idletasks()

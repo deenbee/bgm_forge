@@ -19,6 +19,7 @@ from backup import ensure_backup
 from safe_write import split_lines, write_text
 from scanner import StageMusic, decode_with_encoding
 from config import BACKUP_ROOT
+from i18n import I18n
 
 
 # ---------------------------------------------------------------------------
@@ -288,7 +289,7 @@ def apply_to_def(
     """Aplica target a un solo .def, con backup previo si do_backup=True.
     Si el .def no tiene bloque [Music], lo crea."""
     if not target.has_any():
-        return ApplyResult(status="error", message="Configuracion vacia.")
+        return ApplyResult(status="error", message=I18n.instance().t("apply_empty"))
 
     # 1) Backup
     if do_backup:
@@ -296,28 +297,28 @@ def apply_to_def(
         try:
             ensure_backup(def_path, br, mugen_root)
         except OSError as e:
-            return ApplyResult(status="error", message=f"Error creando backup: {e}")
+            return ApplyResult(status="error", message=I18n.instance().t("apply_backup_error", e))
 
     # 2) Releer estado actual
     from scanner import parse_music_block
     try:
         music, has_block, _enc, _le, _err = parse_music_block(def_path)
     except Exception as e:
-        return ApplyResult(status="error", message=f"Error leyendo .def: {e}")
+        return ApplyResult(status="error", message=I18n.instance().t("apply_read_error", e))
 
     # 3) Diff (funciona igual con o sin bloque previo)
     fields = compute_fields_to_write(music, target)
     if not fields and not _has_extra_music_blocks(def_path):
         return ApplyResult(
             status="already_applied",
-            message="Ya tiene esta configuracion aplicada.",
+            message=I18n.instance().t("apply_already"),
         )
 
     # 4) Reescritura (crea el bloque si no existe)
     try:
         created, commented = rewrite_def(def_path, target, fields, music)
     except Exception as e:
-        return ApplyResult(status="error", message=f"Error reescribiendo: {e}")
+        return ApplyResult(status="error", message=I18n.instance().t("apply_write_error", e))
 
     return ApplyResult(
         status="applied",
@@ -325,9 +326,9 @@ def apply_to_def(
         created_block=created,
         commented_blocks=commented,
         message=(
-            f"Bloque [Music] creado con: {', '.join(fields)}"
+            I18n.instance().t("apply_created", ", ".join(fields))
             if created
-            else f"Modificadas: {', '.join(fields)}"
+            else I18n.instance().t("apply_changed", ", ".join(fields))
         ),
     )
 

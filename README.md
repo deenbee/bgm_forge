@@ -70,7 +70,7 @@ pip install pyinstaller==6.12.0 "setuptools<81"
 pyinstaller main.spec
 ```
 
-Pushing a tag such as `bgm2.0` builds the executable on GitHub Actions and publishes the release.
+Pushing a tag such as `bgm2.1` builds the executable on GitHub Actions and publishes the release.
 
 ## License
 

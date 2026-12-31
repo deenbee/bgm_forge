@@ -15,6 +15,7 @@ from typing import Optional
 
 from backup import ensure_backup
 from config import BACKUP_ROOT
+from i18n import I18n
 from safe_write import split_lines, write_text
 from scanner import decode_with_encoding
 from system_def import MUSIC_SLOTS, SOUND_PARAMS, SlotMusic, SystemDefData, parse_system_def
@@ -213,21 +214,21 @@ def apply_to_system_def(
 ) -> SystemApplyResult:
     """Aplica cfg al system.def. Reescribe lineas de musica en todo el archivo."""
     if not cfg.has_any():
-        return SystemApplyResult(status="error", message="Configuracion vacia.")
+        return SystemApplyResult(status="error", message=I18n.instance().t("apply_empty"))
 
     if do_backup:
         br = backup_root if backup_root is not None else BACKUP_ROOT
         try:
             ensure_backup(system_path, br, mugen_root)
         except OSError as e:
-            return SystemApplyResult(status="error", message=f"Error creando backup: {e}")
+            return SystemApplyResult(status="error", message=I18n.instance().t("apply_backup_error", e))
 
     # Releer estado actual
     current = parse_system_def(system_path)
     if current.parse_error and not any(not s.is_empty for s in current.slots.values()):
         return SystemApplyResult(
             status="error",
-            message=f"No se pudo parsear el system.def: {current.parse_error}",
+            message=I18n.instance().t("system_parse_error", current.parse_error),
         )
 
     # Diff: comparar con lo nuevo
@@ -258,7 +259,7 @@ def apply_to_system_def(
     if not all_changes:
         return SystemApplyResult(
             status="already_applied",
-            message="Ya tiene esta configuracion aplicada.",
+            message=I18n.instance().t("apply_already"),
         )
 
     # Reescribir linea por linea en todo el archivo (sin crear bloque [Music])
@@ -276,12 +277,12 @@ def apply_to_system_def(
 
         write_text(system_path, new_text, encoding, expected=raw)
     except Exception as e:
-        return SystemApplyResult(status="error", message=f"Error reescribiendo: {e}")
+        return SystemApplyResult(status="error", message=I18n.instance().t("apply_write_error", e))
 
     return SystemApplyResult(
         status="applied",
         changes_made=all_changes,
-        message=f"Modificadas: {', '.join(all_changes)}",
+        message=I18n.instance().t("apply_changed", ", ".join(all_changes)),
     )
 
 

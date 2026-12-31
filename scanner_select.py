@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
+from i18n import I18n
 from safe_write import save_lines, split_lines
 from scanner import decode_with_encoding, read_text_with_encoding
 
@@ -269,7 +270,7 @@ def parse_select_def(select_path: Path) -> SelectDefData:
         return data
 
     # Ninguno encontro nada; conservar el error del parser principal si existe
-    data.parse_error = err or "No se encontro [ExtraStages], [Stages] ni stages en [Characters]"
+    data.parse_error = err or I18n.instance().t("select_no_sections")
     return data
 
 

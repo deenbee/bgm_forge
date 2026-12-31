@@ -32,60 +32,6 @@ def is_supported(path: Path) -> bool:
     return path.suffix.lower() in (".mp3", ".ogg")
 
 
-def has_tags(path: Path) -> bool | None:
-    """Indica si el fichero trae algun metadato (estandar o extra).
-
-    Devuelve True/False, o None si no se puede saber (formato no
-    soportado, mutagen ausente o error de lectura). Hace una sola
-    apertura del fichero para no penalizar el refresco de la tabla.
-    """
-    suffix = path.suffix.lower()
-    if suffix not in (".mp3", ".ogg"):
-        return None
-    try:
-        import mutagen  # noqa: F401
-    except ImportError:
-        return None
-    try:
-        if suffix == ".mp3":
-            from mutagen.id3 import ID3, ID3NoHeaderError
-
-            try:
-                audio = ID3(str(path))
-            except ID3NoHeaderError:
-                return False
-            for fid in ("TIT2", "TPE1", "TALB", "TCON", "TDRC", "TYER", "TRCK"):
-                if fid in audio:
-                    try:
-                        if audio[fid].text and str(audio[fid].text[0]).strip():
-                            return True
-                    except (AttributeError, IndexError):
-                        continue
-            for key in audio.keys():
-                if key.startswith("COMM"):
-                    try:
-                        if audio[key].text and str(audio[key].text[0]).strip():
-                            return True
-                    except (AttributeError, IndexError):
-                        continue
-                if key.startswith("TXXX"):
-                    return True
-            return False
-        else:  # .ogg
-            from mutagen.oggvorbis import OggVorbis
-
-            audio = OggVorbis(str(path))
-            for key in audio.keys():
-                try:
-                    if any(str(v).strip() for v in audio[key]):
-                        return True
-                except (AttributeError, TypeError):
-                    continue
-            return False
-    except Exception:
-        return None
-
-
 def read_tags(path: Path) -> tuple[dict[str, str], str | None]:
     """Devuelve (tags, error). error es None si OK, o clave de mensaje si fallo."""
     tags = empty_tags()
@@ -157,6 +103,33 @@ def read_tags(path: Path) -> tuple[dict[str, str], str | None]:
             return tags, None
     except Exception:
         return empty_tags(), "read_error"
+
+
+# ruta -> ((mtime, tamano), resultado de read_summary)
+_summary_cache: dict[str, tuple[tuple[int, int], tuple[bool | None, dict[str, str]]]] = {}
+
+
+def read_summary(path: Path) -> tuple[bool | None, dict[str, str]]:
+    """Metadatos para la tabla del banco: (tiene_metadatos, campos).
+
+    campos trae META_FIELDS mas "extras" ("nombre=valor; ..."), en una sola
+    linea cada uno. tiene_metadatos es None si no se puede saber. Se guarda en
+    cache hasta que el fichero cambia, para no releerlo en cada refresco."""
+    try:
+        st = path.stat()
+    except OSError:
+        return None, {**empty_tags(), "extras": ""}
+    stamp = (st.st_mtime_ns, st.st_size)
+    cached = _summary_cache.get(str(path))
+    if cached is not None and cached[0] == stamp:
+        return cached[1]
+    tags, error = read_tags(path)
+    extras = read_extra_tags(path)[0] if error is None else []
+    fields = {**tags, "extras": "; ".join(f"{k}={v}" for k, v in extras)}
+    fields = {k: " ".join(v.replace("\0", " ").split()) for k, v in fields.items()}
+    has = None if error is not None else bool(any(tags.values()) or extras)
+    _summary_cache[str(path)] = (stamp, (has, fields))
+    return has, fields
 
 
 def write_tags(path: Path, tags: dict[str, str]) -> str | None:

@@ -3,12 +3,52 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Callable
 
 
 TRANSLATIONS: dict[str, dict[str, str]] = {
     "es": {
+        "file_status_missing": "{}: no encontrado",
+        "belongs_to": "Pertenece a: {}",
+        "lc_warning": "Aviso: localcoord {} != {}",
+        "empty_value": "vacío",
+        "no_dest_folder": "No hay carpeta de destino",
+        "add": "Agregar",
+        "edit": "Editar",
+        "delete": "Eliminar",
+        "confirm": "Confirmar",
+        "no_data": "(no hay datos)",
+        "no_changes": "Sin cambios.",
+        "invalid_numbers": "Valores numericos invalidos.",
+        "open_folder_error": "No se pudo abrir la carpeta: {}",
+        "entry_add_title": "Agregar entrada",
+        "entry_edit_title": "Editar entrada",
+        "entry_delete_confirm": "Eliminar entrada '{}'?",
+        "var_add_title": "Agregar variacion",
+        "var_edit_title": "Editar variacion",
+        "var_delete_confirm": "Eliminar variacion Row {} Col {}?",
+        "hook_saved": "mugenhook.ini guardado.",
+        "edit_soundann": "Editar soundAnn.dat",
+        "stage_path_missing": "Aviso: ruta no encontrada",
+        "select_stage_def": "Seleccionar .def de stage",
+        "import_moved": "Movidos {} fichero(s) a {}",
+        "import_audio_failed": "no se pudo copiar el audio",
+        "select_info_missing": "No se encontro la seccion [Select Info].",
+        "char_col_character": "Personaje",
+        "files_all": "Todos",
+        "apply_empty": "Configuracion vacia.",
+        "apply_backup_error": "Error creando backup: {}",
+        "apply_read_error": "Error leyendo .def: {}",
+        "apply_write_error": "Error reescribiendo: {}",
+        "apply_already": "Ya tiene esta configuracion aplicada.",
+        "apply_changed": "Modificadas: {}",
+        "apply_created": "Bloque [Music] creado con: {}",
+        "system_parse_error": "No se pudo parsear el system.def: {}",
+        "file_readonly": "Fichero de solo lectura",
+        "file_changed": "El fichero cambio en disco mientras se editaba: {}",
+        "select_no_sections": "No se encontro [ExtraStages], [Stages] ni stages en [Characters]",
         # General
         "app_title": "BGM Forge",
         "about": "Acerca de",
@@ -352,11 +392,11 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "bank_edit_meta": "Editar metadatos",
         "meta_title": "Editar metadatos",
         "meta_selected": "Seleccionados",
-        "meta_field_title": "Titulo:",
+        "meta_field_title": "Título:",
         "meta_field_artist": "Artista:",
-        "meta_field_album": "Album:",
-        "meta_field_genre": "Genero:",
-        "meta_field_year": "Ano:",
+        "meta_field_album": "Álbum:",
+        "meta_field_genre": "Género:",
+        "meta_field_year": "Año:",
         "meta_field_track": "Pista:",
         "meta_field_comment": "Comentario:",
         "meta_extras": "Frames extra (TXXX):",
@@ -455,6 +495,45 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "unsaved_changes_msg": "Hay cambios sin guardar en Mugen-Hook.\nGuardar antes de cerrar?",
     },
     "en": {
+        "file_status_missing": "{}: not found",
+        "belongs_to": "Belongs to: {}",
+        "lc_warning": "Warning: localcoord {} != {}",
+        "empty_value": "empty",
+        "no_dest_folder": "No destination folder",
+        "add": "Add",
+        "edit": "Edit",
+        "delete": "Delete",
+        "confirm": "Confirm",
+        "no_data": "(no data)",
+        "no_changes": "No changes.",
+        "invalid_numbers": "Invalid numeric values.",
+        "open_folder_error": "Could not open the folder: {}",
+        "entry_add_title": "Add entry",
+        "entry_edit_title": "Edit entry",
+        "entry_delete_confirm": "Delete entry '{}'?",
+        "var_add_title": "Add variation",
+        "var_edit_title": "Edit variation",
+        "var_delete_confirm": "Delete variation Row {} Col {}?",
+        "hook_saved": "mugenhook.ini saved.",
+        "edit_soundann": "Edit soundAnn.dat",
+        "stage_path_missing": "Warning: path not found",
+        "select_stage_def": "Select stage .def",
+        "import_moved": "Moved {} file(s) to {}",
+        "import_audio_failed": "audio copy failed",
+        "select_info_missing": "[Select Info] section not found.",
+        "char_col_character": "Character",
+        "files_all": "All",
+        "apply_empty": "Empty configuration.",
+        "apply_backup_error": "Error creating backup: {}",
+        "apply_read_error": "Error reading .def: {}",
+        "apply_write_error": "Error writing: {}",
+        "apply_already": "This configuration is already applied.",
+        "apply_changed": "Changed: {}",
+        "apply_created": "[Music] block created with: {}",
+        "system_parse_error": "Could not parse system.def: {}",
+        "file_readonly": "File is read-only",
+        "file_changed": "The file changed on disk while it was being edited: {}",
+        "select_no_sections": "[ExtraStages], [Stages] or stages in [Characters] not found",
         # General
         "app_title": "BGM Forge",
         "about": "About",
@@ -901,6 +980,45 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "unsaved_changes_msg": "There are unsaved changes in Mugen-Hook.\nSave before closing?",
     },
     "pt": {
+        "file_status_missing": "{}: nao encontrado",
+        "belongs_to": "Pertence a: {}",
+        "lc_warning": "Aviso: localcoord {} != {}",
+        "empty_value": "vazio",
+        "no_dest_folder": "Nenhuma pasta de destino",
+        "add": "Adicionar",
+        "edit": "Editar",
+        "delete": "Excluir",
+        "confirm": "Confirmar",
+        "no_data": "(sem dados)",
+        "no_changes": "Sem alteracoes.",
+        "invalid_numbers": "Valores numericos invalidos.",
+        "open_folder_error": "Nao foi possivel abrir a pasta: {}",
+        "entry_add_title": "Adicionar entrada",
+        "entry_edit_title": "Editar entrada",
+        "entry_delete_confirm": "Excluir entrada '{}'?",
+        "var_add_title": "Adicionar variacao",
+        "var_edit_title": "Editar variacao",
+        "var_delete_confirm": "Excluir variacao Row {} Col {}?",
+        "hook_saved": "mugenhook.ini salvo.",
+        "edit_soundann": "Editar soundAnn.dat",
+        "stage_path_missing": "Aviso: caminho nao encontrado",
+        "select_stage_def": "Selecionar .def do stage",
+        "import_moved": "Movidos {} arquivo(s) para {}",
+        "import_audio_failed": "falha ao copiar o audio",
+        "select_info_missing": "Secao [Select Info] nao encontrada.",
+        "char_col_character": "Personagem",
+        "files_all": "Todos",
+        "apply_empty": "Configuracao vazia.",
+        "apply_backup_error": "Erro ao criar backup: {}",
+        "apply_read_error": "Erro ao ler .def: {}",
+        "apply_write_error": "Erro ao gravar: {}",
+        "apply_already": "Esta configuracao ja esta aplicada.",
+        "apply_changed": "Modificadas: {}",
+        "apply_created": "Bloco [Music] criado com: {}",
+        "system_parse_error": "Nao foi possivel analisar o system.def: {}",
+        "file_readonly": "Arquivo somente leitura",
+        "file_changed": "O arquivo mudou no disco durante a edicao: {}",
+        "select_no_sections": "Nao foram encontrados [ExtraStages], [Stages] nem stages em [Characters]",
         # General
         "app_title": "BGM Forge",
         "about": "Sobre",
@@ -1347,6 +1465,45 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "unsaved_changes_msg": "Ha alteracoes nao salvas no Mugen-Hook.\nSalvar antes de fechar?",
     },
     "ru": {
+        "file_status_missing": "{}: ne najden",
+        "belongs_to": "Prinadlezhit: {}",
+        "lc_warning": "Vnimanie: localcoord {} != {}",
+        "empty_value": "pusto",
+        "no_dest_folder": "Net papki naznacheniya",
+        "add": "Dobavit",
+        "edit": "Izmenit",
+        "delete": "Udalit",
+        "confirm": "Podtverdit",
+        "no_data": "(net dannyh)",
+        "no_changes": "Net izmenenij.",
+        "invalid_numbers": "Nevernye chislovye znacheniya.",
+        "open_folder_error": "Ne udalos otkryt papku: {}",
+        "entry_add_title": "Dobavit zapis",
+        "entry_edit_title": "Izmenit zapis",
+        "entry_delete_confirm": "Udalit zapis '{}'?",
+        "var_add_title": "Dobavit variaciyu",
+        "var_edit_title": "Izmenit variaciyu",
+        "var_delete_confirm": "Udalit variaciyu Row {} Col {}?",
+        "hook_saved": "mugenhook.ini sohranen.",
+        "edit_soundann": "Redaktirovat soundAnn.dat",
+        "stage_path_missing": "Vnimanie: put ne najden",
+        "select_stage_def": "Vyberite .def stage",
+        "import_moved": "Peremeshcheno fajlov: {} v {}",
+        "import_audio_failed": "ne udalos skopirovat audio",
+        "select_info_missing": "Razdel [Select Info] ne najden.",
+        "char_col_character": "Personazh",
+        "files_all": "Vse",
+        "apply_empty": "Pustaya konfiguraciya.",
+        "apply_backup_error": "Oshibka sozdaniya backup: {}",
+        "apply_read_error": "Oshibka chteniya .def: {}",
+        "apply_write_error": "Oshibka zapisi: {}",
+        "apply_already": "Eta konfiguraciya uzhe primenena.",
+        "apply_changed": "Izmeneno: {}",
+        "apply_created": "Blok [Music] sozdan: {}",
+        "system_parse_error": "Ne udalos razobrat system.def: {}",
+        "file_readonly": "Fajl tolko dlya chteniya",
+        "file_changed": "Fajl izmenilsya na diske vo vremya redaktirovaniya: {}",
+        "select_no_sections": "Ne najdeny [ExtraStages], [Stages] ili stage v [Characters]",
         # General
         "app_title": "BGM Forge",
         "about": "O programme",
@@ -1830,6 +1987,25 @@ class I18n:
             except (IndexError, KeyError):
                 return s
         return s
+
+    def retranslate(self, text: str, old_lang: str) -> str:
+        """Pasa al idioma actual un mensaje ya mostrado en old_lang, conservando
+        sus datos. Si no lo reconoce, lo devuelve igual."""
+        old = TRANSLATIONS.get(old_lang, {})
+        for key, tpl in old.items():
+            if tpl == text:
+                return self.t(key)
+        # Con datos: la plantilla con mas texto fijo es la mas especifica
+        for key, tpl in sorted(old.items(), key=lambda kv: -len(kv[1])):
+            parts = tpl.split("{}")
+            if len(parts) < 2 or len(re.findall(r"[^\W\d_]", "".join(parts))) < 4:
+                continue
+            m = re.fullmatch("(.*?)".join(map(re.escape, parts)), text, re.DOTALL)
+            if m:
+                return self.t(key, *m.groups())
+        if " | " in text:
+            return " | ".join(self.retranslate(p, old_lang) for p in text.split(" | "))
+        return text
 
     def on_change(self, callback: Callable[[], None]) -> None:
         self._listeners.append(callback)
