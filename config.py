@@ -58,4 +58,4 @@ AVAILABLE_LANGS = ("es", "en", "pt", "ru")
 ENCODINGS_TO_TRY = ("utf-8", "latin-1", "cp1252")
 
 APP_NAME = "BGM Forge"
-APP_VERSION = "2.2"
+APP_VERSION = "2.2.1"

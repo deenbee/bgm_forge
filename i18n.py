@@ -1468,7 +1468,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "unsaved_changes_msg": "Ha alteracoes nao salvas no Mugen-Hook.\nSalvar antes de fechar?",
     },
     "ru": {
-        "char_select_photos": "Показывать фото",
+        "char_select_photos": "Pokazyvat foto",
         "file_status_missing": "{}: ne najden",
         "belongs_to": "Prinadlezhit: {}",
         "lc_warning": "Vnimanie: localcoord {} != {}",

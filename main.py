@@ -1426,8 +1426,17 @@ class App:
         btn_new.pack(side="left", padx=5)
         self._i18n(btn_new, "new_project")
 
-        # Spacer izquierdo para centrar banner
-        ttk.Frame(top_bar).pack(side="left", fill="x", expand=True)
+        # Spacer izquierdo para centrar banner; dentro va el proyecto activo.
+        # Con place() el texto no pide ancho y el banner no se mueve.
+        self._project_box = ttk.Frame(top_bar)
+        self._project_box.pack(side="left", fill="both", expand=True)
+        self._project_font = tkfont.nametofont("TkDefaultFont").copy()
+        self._project_font.configure(weight="bold")
+        self.lbl_project = ttk.Label(self._project_box, font=self._project_font, anchor="w")
+        self.lbl_project.place(x=5, rely=0.5, anchor="w")
+        self.lbl_project.bind("<Enter>", self._show_project_tip)
+        self.lbl_project.bind("<Leave>", lambda _e: self._hide_tooltip())
+        self._project_box.bind("<Configure>", lambda _e: self._update_project_label())
 
         # Banner centrado
         from pathlib import Path
@@ -1461,8 +1470,14 @@ class App:
         lbl_banner.bind("<Enter>", _banner_enter)
         lbl_banner.bind("<Leave>", _banner_leave)
 
-        # Spacer derecho (antes de about/lang)
-        ttk.Frame(top_bar).pack(side="left", fill="x", expand=True)
+        # Spacer derecho: lo justo para que el banner quede en el centro de la
+        # ventana; el resto del hueco es para el nombre del proyecto
+        right_gap = ttk.Frame(top_bar, width=1)
+
+        def _center_banner(_event=None) -> None:
+            right = top_bar.winfo_width() - lbl_lang.winfo_x()  # idioma + acerca de
+            side = (top_bar.winfo_width() - self._banner_img.width()) // 2
+            right_gap.configure(width=max(1, side - right))
 
         btn_about = ttk.Button(
             top_bar, text=I18n.instance().t("about"),
@@ -1481,6 +1496,10 @@ class App:
         lbl_lang.pack(side="right", padx=(0, 5))
         self._i18n(lbl_lang, "language")
         lang_combo.bind("<<ComboboxSelected>>", self._on_lang_change)
+        # A la izquierda de idioma y acerca de, que se colocan desde la derecha
+        right_gap.pack(side="right")
+        top_bar.bind("<Configure>", _center_banner)
+        lbl_lang.bind("<Configure>", _center_banner)  # cambia con el idioma
 
         # Notebook
         self.notebook = ttk.Notebook(self.root)
@@ -3543,6 +3562,7 @@ class App:
         lbl_root.grid(row=1, column=0, sticky="w", padx=5, pady=5)
         self._i18n(lbl_root, "mugen_root")
         self.var_mugen = tk.StringVar()
+        self.var_mugen.trace_add("write", lambda *_: self._update_project_label())
         ttk.Entry(top, textvariable=self.var_mugen).grid(
             row=1, column=1, columnspan=3, sticky="ew", padx=5, pady=5
         )
@@ -10699,16 +10719,35 @@ class App:
         cv = self._cs_canvas
         cv.create_image((x1 + x2) // 2, (y1 + y2) // 2, image=photo, tags=tag)
         cv.create_rectangle(x1 + 1, y2 - 14, x2 - 1, y2 - 1, fill="white", outline="", tags=tag)
-        cv.create_text((x1 + x2) // 2, y2 - 8, text=self._cs_fit_text(entry.name, w - 2), tags=tag,
+        cv.create_text((x1 + x2) // 2, y2 - 8, text=self._fit_text(entry.name, w - 2, self._cs_name_font), tags=tag,
                        fill="gray" if is_variation else "black", font=self._cs_name_font)
         cv.create_text(x1 + 2, y1 + 1, anchor="nw", text=str(real_id), fill="#888", font=("", 7), tags=tag)
         if n_vars:
             cv.create_text(x1 + 2, y2 - 15, anchor="sw", text=f"+{n_vars}", fill="red",
                            font=("", 8, "bold"), tags=tag)
 
-    def _cs_fit_text(self, text: str, width: int) -> str:
-        """Recorta el texto con puntos suspensivos para que quepa en la celda."""
-        font = self._cs_name_font
+    def _update_project_label(self) -> None:
+        """Nombre de la carpeta del juego activo, recortado al hueco junto al banner."""
+        root = self.mugen_root
+        width = self._project_box.winfo_width() - 15
+        self.lbl_project.configure(
+            text=self._fit_text(root.name or str(root), width, self._project_font) if root else "")
+
+    def _show_project_tip(self, event) -> None:
+        """Ruta completa del juego activo, por si el nombre sale recortado."""
+        self._hide_tooltip()
+        if not self.mugen_root:
+            return
+        self._tooltip = tk.Toplevel(self.root)
+        self._tooltip.wm_overrideredirect(True)
+        self._tooltip.wm_geometry(f"+{event.x_root + 12}+{event.y_root + 8}")
+        ttk.Label(self._tooltip, text=str(self.mugen_root), background="#ffffcc",
+                  foreground="#333", relief="solid", borderwidth=1,
+                  padding=(4, 2), font=("", 8)).pack()
+
+    @staticmethod
+    def _fit_text(text: str, width: int, font: tkfont.Font) -> str:
+        """Recorta el texto con puntos suspensivos para que quepa en width pixeles."""
         if font.measure(text) <= width:
             return text
         while text and font.measure(text + "\u2026") > width:
