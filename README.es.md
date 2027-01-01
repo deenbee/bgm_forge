@@ -8,18 +8,20 @@
 
 ![Lista de stages](screenshot/1-stages.png)
 
+![Character Select con fotos](screenshot/8-char-select.png)
+
 ## Pestañas
 
 | Pestaña | Para qué sirve |
 |---------|----------------|
 | **Lista de stages** | Escanea los stages y cambia música, volumen y loop en varios a la vez |
 | **Música del sistema** | Edita los slots de música y efectos de menú de `system.def` |
-| **Banco de sonidos** | Biblioteca de audio con grupos, escucha previa, metadatos y editor de loop |
+| **Banco de sonidos** | Biblioteca de audio con grupos, escucha previa, columnas de metadatos y editor de loop |
 | **Import Stages** | Copia stages (`.def`, `.sff` y audio) desde otra carpeta M.U.G.E.N |
 | **Mugen-Hook** | Configura `mugenhook.ini` y `cfg/soundAnn.dat` |
 | **Stage Manager** | Asigna stages a personajes y gestiona ExtraStages |
 | **Character Manager** | Edita el roster de `select.def`, variaciones y retratos animados |
-| **Character Select** | Editor visual de la rejilla de selección |
+| **Character Select** | Editor visual de la rejilla de selección, con la foto de cada personaje leída de sus ficheros (opcional) |
 | **Grid Config** | Edita `[Select Info]` de `system.def` |
 
 Las capturas de cada pestaña están en el [README en inglés](README.md#screenshots).
@@ -28,7 +30,7 @@ Las capturas de cada pestaña están en el [README en inglés](README.md#screens
 
 1. Descarga `bgm_forge_<versión>_win64.exe` y ejecútalo.
 2. Pulsa **Examinar** junto a la raíz MUGEN y elige la carpeta del juego.
-3. Pulsa **Auto** para detectar stages y archivos de configuración.
+3. Pulsa **Auto** para detectar stages y archivos de configuración. Si el juego tiene más de un `select.def` o `system.def`, BGM Forge pregunta cuál usar, con el activo ya elegido.
 4. Usa las pestañas para editar.
 
 Coloca los audios en la carpeta `sound/` del juego. Los backups se guardan en `backups/<game_id>/` junto a la aplicación.

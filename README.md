@@ -14,12 +14,12 @@
 |-----|--------------|
 | **Stage List** | Scan stages and set music, volume and loop points on many at once |
 | **System Music** | Edit the `system.def` music slots and menu sound effects |
-| **Sound Bank** | Persistent audio library with groups, preview, metadata and waveform loop editor |
+| **Sound Bank** | Persistent audio library with groups, preview, metadata columns and waveform loop editor |
 | **Import Stages** | Copy stages (`.def`, `.sff` and audio) from another M.U.G.E.N folder |
 | **Mugen-Hook** | Configure `mugenhook.ini` and `cfg/soundAnn.dat` |
 | **Stage Manager** | Assign stages to characters and manage ExtraStages |
 | **Character Manager** | Edit the `select.def` roster, variations and animated portraits |
-| **Character Select** | Visual grid editor for the character select screen |
+| **Character Select** | Visual grid editor for the character select screen, with each character's portrait read from its own files (optional) |
 | **Grid Config** | Edit `[Select Info]` in `system.def` |
 
 ## Screenshots
@@ -30,12 +30,13 @@
 | ![Import stages](screenshot/4-import.png) | ![Mugen-Hook](screenshot/5-hook.png) |
 | ![Stage manager](screenshot/6-stage-manager.png) | ![Character manager](screenshot/7-char-manager.png) |
 | ![Character select](screenshot/8-char-select.png) | ![Grid config](screenshot/9-grid-config.png) |
+| ![Sound bank metadata columns](screenshot/10-bank-metadata.png) | ![Choosing between several select.def files](screenshot/11-choose-file.png) |
 
 ## Quick start
 
 1. Download `bgm_forge_<version>_win64.exe` and run it.
 2. Click **Browse** next to the M.U.G.E.N root and select your game folder.
-3. Click **Auto** to detect stages and configuration files.
+3. Click **Auto** to detect stages and configuration files. If the game has more than one `select.def` or `system.def`, BGM Forge asks which one to use, with the active one preselected.
 4. Use the tabs to edit.
 
 Put your audio files in the `sound/` folder of the game. The sound bank and the per-game session are stored there too. Backups are written to `backups/<game_id>/` next to the application.
@@ -70,7 +71,7 @@ pip install pyinstaller==6.12.0 "setuptools<81"
 pyinstaller main.spec
 ```
 
-Pushing a tag such as `bgm2.1` builds the executable on GitHub Actions and publishes the release.
+Pushing a tag such as `bgm2.2` builds the executable on GitHub Actions and publishes the release.
 
 ## License
 

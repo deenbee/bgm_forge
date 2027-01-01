@@ -107,11 +107,16 @@ class SystemDefData:
 def find_system_defs(mugen_root: Path) -> list[Path]:
     """Devuelve TODOS los system.def candidatos (misma prioridad que antes).
 
-    Prioridad: data/system.def > data/System.def > data/mugen1/system.def > subdirs."""
+    Primero el que usa el juego segun su configuracion (motif)."""
+    from motif import motif_system_def
+
     if not mugen_root.is_dir():
         return []
 
     candidates: list[Path] = []
+    active = motif_system_def(mugen_root)
+    if active is not None:
+        candidates.append(active)
     data_dir = mugen_root / "data"
     if data_dir.is_dir():
         # Busqueda directa en data/ y data/mugen1/

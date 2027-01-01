@@ -319,65 +319,84 @@ def _decode_sff2_sprite(payload: bytes, width: int, height: int, fmt: int, palet
 
 
 def _decompress_rle8(payload: bytes, expected_len: int) -> bytes | None:
+    """RLE8 de SFF v2: 01nnnnnn = repetir n veces el byte siguiente."""
+    out = bytearray()
+    i = 4  # los 4 primeros bytes son el tamano descomprimido
     try:
-        if len(payload) < 4:
-            return None
-        uncompressed_len = struct.unpack("<I", payload[0:4])[0]
-        out = bytearray()
-        idx = 4
-        while idx < len(payload) and len(out) < uncompressed_len:
-            b = payload[idx]
-            idx += 1
-            if (b & 0xC0) == 0xC0:
-                count = b & 0x3F
-                if idx >= len(payload):
-                    break
-                val = payload[idx]
-                idx += 1
-                out.extend([val] * count)
+        while len(out) < expected_len:
+            b = payload[i]
+            i += 1
+            if b & 0xC0 == 0x40:
+                out += bytes((payload[i],)) * (b & 0x3F)
+                i += 1
             else:
                 out.append(b)
-        return bytes(out)
-    except Exception:
+    except IndexError:
         return None
+    return bytes(out)
 
 
 def _decompress_rle5(payload: bytes, expected_len: int) -> bytes | None:
+    """RLE5 de SFF v2: imagenes de 32 colores."""
+    out = bytearray()
+    i = 4
     try:
-        if len(payload) < 4:
-            return None
-        out = bytearray()
-        idx = 4
-        while idx < len(payload) and len(out) < expected_len:
-            b = payload[idx]
-            idx += 1
-            count = (b & 0x7F) + 1
-            if b & 0x80:
-                if idx >= len(payload):
-                    break
-                val = payload[idx]
-                idx += 1
-                out.extend([val] * count)
-            else:
-                for _ in range(count):
-                    if idx >= len(payload):
-                        break
-                    out.append(payload[idx])
-                    idx += 1
-        return bytes(out)
-    except Exception:
+        while len(out) < expected_len:
+            run, count = payload[i], payload[i + 1] & 0x7F
+            i += 1
+            color = 0
+            if payload[i] & 0x80:
+                i += 1
+                color = payload[i]
+            i += 1
+            out += bytes((color,)) * (run + 1)
+            for _ in range(count):
+                b = payload[i]
+                i += 1
+                out += bytes((b & 0x1F,)) * ((b >> 5) + 1)
+    except IndexError:
         return None
+    return bytes(out)
 
 
 def _decompress_lz5(payload: bytes, expected_len: int) -> bytes | None:
+    """LZ5 de SFF v2: cada bit de control elige copia (LZ) o repeticion (RLE)."""
+    out = bytearray()
+    i = 5
+    recycled = recycled_bits = 0
     try:
-        if len(payload) < 4:
-            return None
-        out = bytearray()
-        idx = 4
-        while idx < len(payload) and len(out) < expected_len:
-            out.append(payload[idx])
-            idx += 1
-        return bytes(out)
-    except Exception:
+        control, bit = payload[4], 0
+        while len(out) < expected_len:
+            b = payload[i]
+            i += 1
+            if control & (1 << bit):
+                if b & 0x3F == 0:  # copia larga
+                    distance = (b << 2 | payload[i]) + 1
+                    count = payload[i + 1] + 3
+                    i += 2
+                else:  # copia corta; cada 4, la distancia sale de los bits sobrantes
+                    count = (b & 0x3F) + 1
+                    recycled |= (b & 0xC0) >> recycled_bits
+                    recycled_bits += 2
+                    if recycled_bits < 8:
+                        distance = payload[i] + 1
+                        i += 1
+                    else:
+                        distance = recycled + 1
+                        recycled = recycled_bits = 0
+                if distance > len(out):
+                    return None
+                for _ in range(count):
+                    out.append(out[-distance])
+            elif b & 0xE0 == 0:
+                out += bytes((b,)) * (payload[i] + 8)
+                i += 1
+            else:
+                out += bytes((b & 0x1F,)) * (b >> 5)
+            bit += 1
+            if bit == 8 and len(out) < expected_len:
+                control, bit = payload[i], 0
+                i += 1
+    except IndexError:
         return None
+    return bytes(out)

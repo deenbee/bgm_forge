@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Optional
 
 from i18n import I18n
+from motif import motif_select_def
 from safe_write import save_lines, split_lines
 from scanner import decode_with_encoding, read_text_with_encoding
 
@@ -32,10 +33,14 @@ CHAR_SECTIONS = ("characters",)
 
 def find_select_def(mugen_root: Path) -> Optional[Path]:
     """Busca select.def o SELECT.def en /data o subdirectorios de /data.
-    Prioridad: data/select.def > data/SELECT.def > subdirs/select.def.
+    Prioridad: el que usa el juego segun su configuracion > data/select.def >
+    data/SELECT.def > subdirs/select.def.
     Devuelve la primera coincidencia encontrada, o None."""
     if not mugen_root.is_dir():
         return None
+    active = motif_select_def(mugen_root)
+    if active is not None:
+        return active
 
     candidates: list[Path] = []
     data_dir = mugen_root / "data"
@@ -243,7 +248,7 @@ def parse_select_def(select_path: Path) -> SelectDefData:
     """
     data = SelectDefData(file_path=select_path)
     if not select_path or not select_path.is_file():
-        data.parse_error = "select.def no encontrado"
+        data.parse_error = I18n.instance().t("select_not_found")
         return data
 
     text, _enc, _le = read_text_with_encoding(select_path)
@@ -313,7 +318,7 @@ def is_stage_enabled(stage_rel_path: str, select_data: Optional[SelectDefData]) 
 
 def find_all_select_defs(mugen_root: Path) -> list[Path]:
     """Busca TODOS los select.def (case insensitive) dentro de data/
-    y sus subdirectorios. Devuelve lista ordenada, vacia si no hay."""
+    y sus subdirectorios. El que usa el juego va primero; vacia si no hay."""
     result: list[Path] = []
     data_dir = mugen_root / "data"
     if not data_dir.is_dir():
@@ -321,6 +326,9 @@ def find_all_select_defs(mugen_root: Path) -> list[Path]:
     for p in sorted(data_dir.rglob("*")):
         if p.is_file() and p.name.lower() == "select.def":
             result.append(p)
+    active = motif_select_def(mugen_root)
+    if active is not None:
+        result = [active] + [p for p in result if p.resolve() != active]
     return result
 
 
@@ -340,6 +348,8 @@ class CharEntry:
     char_def_path: str = ""  # ruta del .def del personaje (vacio si no tiene)
     is_path_line: bool = False  # True si la linea original no tenia nombre explicito
     hidden: int | None = None  # Ikemen GO: hidden=0/1/2 (None si no tiene)
+    params: list[str] = field(default_factory=list)  # otros parametros (music=...)
+    original: str = ""  # linea que generaria sin cambios; si coincide se deja raw
 
 
 @dataclass
@@ -349,6 +359,32 @@ class ExtraEntry:
     commented: bool
     raw: str
     tail: str
+    params: list[str] = field(default_factory=list)  # otros parametros (music=...)
+    original: str = ""  # linea que generaria sin cambios; si coincide se deja raw
+
+
+def _split_tail(stripped: str) -> tuple[str, str]:
+    """Separa el comentario final. Los ; del principio no cuentan."""
+    start = len(stripped) - len(stripped.lstrip("; \t"))
+    idx = stripped.find(";", start)
+    if idx < 0:
+        return stripped, ""
+    content = stripped[:idx].rstrip()
+    return content, stripped[len(content):]
+
+
+def _extra_path(stripped: str) -> str:
+    """Ruta de una linea de [ExtraStages], o "" si no es una entrada.
+    Una linea comentada solo cuenta si es un escenario desactivado o un
+    separador (---); el resto es texto de ayuda."""
+    content = _split_tail(stripped)[0]
+    path = content.lstrip("; \t").split(",")[0].strip()
+    if content.startswith(";") and path.strip("-"):
+        if not path.lower().endswith((".def", ".zip")):
+            return ""
+        if re.search(r"\s", path) and "/" not in path and "\\" not in path:
+            return ""
+    return path
 
 
 def parse_select_def_detailed(path: Path) -> tuple[list[CharEntry], list[ExtraEntry]]:
@@ -374,15 +410,7 @@ def parse_select_def_detailed(path: Path) -> tuple[list[CharEntry], list[ExtraEn
             continue
         if not current_section:
             continue
-        # Separar el inline comment del final
-        tail = ""
-        content = stripped
-        idx_semic = content.rfind(";")
-        if idx_semic >= 0 and idx_semic > 0:
-            # Verificar que no sea parte de un valor
-            # El ultimo ; suele ser el comentario
-            tail = content[idx_semic:]
-            content = content[:idx_semic].strip()
+        content, tail = _split_tail(stripped)
         is_commented = content.startswith(";")
         if is_commented and current_section in ("characters",):
             # Lineas completamente comentadas en [Characters] se ignoran
@@ -390,20 +418,25 @@ def parse_select_def_detailed(path: Path) -> tuple[list[CharEntry], list[ExtraEn
         content_clean = content.lstrip(";").strip()
         parts = [p.strip() for p in content_clean.split(",")]
         if current_section in ("extrastages", "stages", "vsstages"):
-            if not parts[0]:
+            path_stage = _extra_path(stripped)
+            if not path_stage:
                 continue
-            path_stage = parts[0]
             order = 0
+            params: list[str] = []
             for p in parts[1:]:
                 if "=" in p and p.split("=")[0].strip().lower() == "order":
                     try:
                         order = int(p.split("=", 1)[1].strip())
                     except ValueError:
                         pass
-            extras.append(ExtraEntry(
+                elif p:
+                    params.append(p)
+            extra = ExtraEntry(
                 path=path_stage, order=order, commented=is_commented,
-                raw=raw, tail=tail,
-            ))
+                raw=raw, tail=tail, params=params,
+            )
+            extra.original = _build_extra_line(extra)
+            extras.append(extra)
         elif current_section in ("characters",):
             if not parts[0]:
                 continue
@@ -424,9 +457,13 @@ def parse_select_def_detailed(path: Path) -> tuple[list[CharEntry], list[ExtraEn
             includestages = False
             order = 0
             hidden: int | None = None
+            params = []
             for p in parts[1:]:
                 pl = p.lower()
-                if ".def" in pl or "/" in pl or "\\" in pl:
+                key = pl.split("=")[0].strip() if "=" in pl else ""
+                if p and key not in ("", "order", "hidden", "includestage", "includestages"):
+                    params.append(p)
+                elif ".def" in pl or "/" in pl or "\\" in pl:
                     if "=" not in p:
                         if not is_path_line and not char_def_path and "stages" not in pl:
                             char_def_path = p
@@ -450,13 +487,15 @@ def parse_select_def_detailed(path: Path) -> tuple[list[CharEntry], list[ExtraEn
                         hidden = int(p.split("=", 1)[1].strip().split()[0])
                     except ValueError:
                         pass
-            chars.append(CharEntry(
+            char = CharEntry(
                 name=char_name, stage=stage,
                 includestages=includestages, order=order,
                 commented=is_commented, raw=raw, tail=tail,
                 char_def_path=char_def_path, is_path_line=is_path_line,
-                hidden=hidden,
-            ))
+                hidden=hidden, params=params,
+            )
+            char.original = _build_char_line(char)
+            chars.append(char)
     return chars, extras
 
 
@@ -477,12 +516,13 @@ def _build_char_line(entry: CharEntry) -> str:
         parts.append(f"order = {entry.order}")
     if entry.hidden is not None:
         parts.append(f"hidden = {entry.hidden}")
+    parts.extend(entry.params)
     line = ", ".join(parts)
     if entry.commented:
         line = "; " + line
     if entry.tail:
         line += entry.tail
-    return line
+    return entry.raw if entry.original and line == entry.original else line
 
 
 def _build_extra_line(entry: ExtraEntry) -> str:
@@ -490,12 +530,13 @@ def _build_extra_line(entry: ExtraEntry) -> str:
     parts = [entry.path]
     if entry.order:
         parts.append(f"order = {entry.order}")
+    parts.extend(entry.params)
     line = ",".join(parts) if len(parts) > 1 else parts[0]
     if entry.commented:
         line = "; " + line
     if entry.tail:
         line += entry.tail
-    return line
+    return entry.raw if entry.original and line == entry.original else line
 
 
 def write_select_def(
@@ -524,8 +565,9 @@ def write_select_def(
             out_lines.append(raw)
             continue
         if current_section in ("characters",):
-            stripped_content = raw.lstrip(";").strip() if raw.strip().startswith(";") else raw.strip()
-            if stripped_content:
+            stripped_content = _split_tail(stripped)[0]
+            # Las comentadas no son entradas: se conservan tal cual
+            if stripped_content and not stripped_content.startswith(";"):
                 # Check if it starts with a char name (has no special chars)
                 first = stripped_content.split(",")[0].strip()
                 if first and char_idx < len(char_entries) and \
@@ -536,10 +578,10 @@ def write_select_def(
                     char_idx += 1
                     continue
         if current_section in ("extrastages", "stages", "vsstages"):
-            stripped_content = raw.lstrip(";").strip() if raw.strip().startswith(";") else raw.strip()
-            if stripped_content:
-                first = stripped_content.split(",")[0].strip()
-                if first and extra_idx < len(extra_entries) and \
+            # "" = vacia o texto de ayuda: se conserva tal cual
+            first = _extra_path(stripped)
+            if first:
+                if extra_idx < len(extra_entries) and \
                    extra_entries[extra_idx].path == first:
                     new_line = _build_extra_line(extra_entries[extra_idx])
                     out_lines.append(new_line)

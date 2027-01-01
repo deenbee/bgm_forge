@@ -51,6 +51,8 @@ class SessionData:
     apply_audio_file: str = ""
     apply_audio_bank_id: str = ""
     sm_path: Optional[str] = None
+    cs_photos: bool = True  # fotos en la grilla de Character Select
+    select_choice: Optional[str] = None  # select.def elegido cuando hay varios
     system_path: Optional[str] = None
     hook_path: Optional[str] = None
     default_localcoord: str = "400,254"

@@ -16,12 +16,13 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import tkinter as tk
 import webbrowser
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, font as tkfont, messagebox, ttk
 
 from PIL import Image, ImageTk
 
@@ -30,6 +31,7 @@ import safe_write
 from audio_player import AudioPlayer
 from audio_tags import META_FIELDS, read_summary
 from backup import ensure_backup, game_id, has_backup, migrate_legacy_backups
+from char_portrait import load_portrait, portrait_sprite
 from config import APP_NAME, APP_VERSION, AVAILABLE_LANGS, BACKUP_ROOT, DEFAULT_LANG, ORIGINAL_LOCALCOORD, SETTINGS_FILE, VOLUME_MAX, VOLUME_MIN, VOLUME_DEFAULT, bank_path
 from i18n import I18n
 from music_replacer import ApplyConfig, apply_to_def, apply_to_many
@@ -788,9 +790,10 @@ class BankSelectDialog(tk.Toplevel):
 
 
 class SystemPickDialog(tk.Toplevel):
-    """Dialogo modal para elegir que system.def usar cuando hay varios."""
+    """Dialogo modal para elegir que system.def (o select.def) usar cuando hay varios."""
 
-    def __init__(self, parent: tk.Misc, options: list[str]) -> None:
+    def __init__(self, parent: tk.Misc, options: list[str], current: int = 0,
+                 title_key: str = "system_pick_title", msg_key: str = "system_pick_msg") -> None:
         super().__init__(parent)
         self.transient(parent)
         self.grab_set()
@@ -798,10 +801,10 @@ class SystemPickDialog(tk.Toplevel):
         self.result: str | None = None
 
         t = I18n.instance()
-        self.title(t.t("system_pick_title"))
+        self.title(t.t(title_key))
 
         pad = {"padx": 8, "pady": 4}
-        ttk.Label(self, text=t.t("system_pick_msg")).grid(
+        ttk.Label(self, text=t.t(msg_key)).grid(
             row=0, column=0, columnspan=2, sticky="w", **pad
         )
         self.var_path = tk.StringVar()
@@ -811,7 +814,7 @@ class SystemPickDialog(tk.Toplevel):
         )
         combo.grid(row=1, column=0, columnspan=2, sticky="ew", **pad)
         if options:
-            combo.current(0)
+            combo.current(current)
 
         btn_frame = ttk.Frame(self)
         btn_frame.grid(row=2, column=0, columnspan=2, sticky="e", **pad)
@@ -1129,7 +1132,13 @@ class App:
         if s.filter_text:
             self.var_filter.set(s.filter_text)
 
-        # Restaurar select.def path (si la sesion es valida)
+        # Restaurar select.def path (si la sesion es valida). Si hay varios y
+        # nunca se pregunto cual usar, se descarta para preguntarlo ahora.
+        self._select_choice = s.select_choice or ""
+        if s.mugen_root and not self._select_choice:
+            from scanner_select import find_all_select_defs
+            if len(find_all_select_defs(Path(s.mugen_root))) > 1:
+                s.select_def_path = s.sm_path = None
         if s.select_def_path:
             p = Path(s.select_def_path)
             if p.is_file():
@@ -1346,6 +1355,9 @@ class App:
             s.mugen_root = str(self.mugen_root)
         if self.select_data and self.select_data.file_path:
             s.select_def_path = str(self.select_data.file_path)
+        if hasattr(self, "var_cs_photos"):
+            s.cs_photos = bool(self.var_cs_photos.get())
+        s.select_choice = getattr(self, "_select_choice", "") or None
         if self.var_use_select is not None:
             s.use_select = self.var_use_select.get()
         if self.var_filter_only_in_select is not None:
@@ -4535,6 +4547,7 @@ class App:
         self.mugen_root = Path(d)
         self.var_mugen.set(str(self.mugen_root))
         # Clear old paths
+        self._select_choice = ""
         self.stages_dir = None
         if hasattr(self, "var_stages"):
             self.var_stages.set("")
@@ -5159,6 +5172,41 @@ class App:
         except (ValueError, OSError):
             return path.name
 
+    def _choose_select_def(self, force: bool = False) -> Path | None:
+        """select.def que usan todas las pestanas. Si hay varios pregunta cual,
+        con el del juego marcado, y recuerda la respuesta; force pregunta otra vez."""
+        from scanner_select import find_all_select_defs
+
+        if not self.mugen_root:
+            return None
+        cands = find_all_select_defs(self.mugen_root)
+        if len(cands) < 2:
+            return cands[0] if cands else find_select_def(self.mugen_root)
+        prev = getattr(self, "_select_choice", "")
+        if prev:
+            try:
+                Path(prev).resolve().relative_to(self.mugen_root.resolve())
+            except (ValueError, OSError):
+                prev = ""
+        if prev and Path(prev).is_file():
+            if not force:
+                return Path(prev)
+        else:
+            prev = ""
+        root = self.mugen_root.resolve()
+        options = [c.resolve().relative_to(root).as_posix() for c in cands]
+        current = next((i for i, c in enumerate(cands)
+                        if prev and c.resolve() == Path(prev).resolve()), 0)
+        dlg = SystemPickDialog(self.root, options, current=current,
+                               title_key="stage_choose_select", msg_key="stage_choose_select_msg")
+        self.root.wait_window(dlg)
+        if dlg.result in options:
+            chosen = cands[options.index(dlg.result)]
+        else:  # cancelar: se queda el anterior, o el que usa el juego
+            chosen = Path(prev) if prev else cands[0]
+        self._select_choice = str(chosen)
+        return chosen
+
     def _auto_detect_select_def(self) -> None:
         """Intenta encontrar select.def automaticamente en /data.
         Si lo encuentra, activa el checkbox de cruce para que la columna
@@ -5166,7 +5214,7 @@ class App:
         t = I18n.instance()
         if not self.mugen_root:
             return
-        p = find_select_def(self.mugen_root)
+        p = self._choose_select_def()
         if p is None:
             self.select_data = None
             self.var_select_path.set("")
@@ -5209,6 +5257,7 @@ class App:
         if not f:
             return
         p = Path(f)
+        self._select_choice = str(p)
         self.select_data = parse_select_def(p)
         self.var_select_path.set(str(p))
         self._refresh_select_status_label()
@@ -6198,7 +6247,8 @@ class App:
                         options.append(c.name)
             except OSError:
                 options = [c.name for c in cands]
-            dlg = SystemPickDialog(self.root, options)
+            current = next((i for i, c in enumerate(cands) if cur and str(c).lower() == cur.lower()), 0)
+            dlg = SystemPickDialog(self.root, options, current=current)
             self.root.wait_window(dlg)
             if dlg.result:
                 idx = options.index(dlg.result) if dlg.result in options else 0
@@ -8154,7 +8204,7 @@ class App:
         ttk.Entry(top, textvariable=self.var_sm_path,
                   state="readonly").grid(row=0, column=0, sticky="ew", padx=5, pady=5)
         btn_auto = ttk.Button(top, text=t.t("auto"),
-                              command=self._auto_detect_stage_manager)
+                              command=lambda: self._auto_detect_stage_manager(force=True))
         btn_auto.grid(row=0, column=1, padx=5, pady=5)
         self._i18n(btn_auto, "auto")
 
@@ -8255,9 +8305,10 @@ class App:
         self._sm_data_char: list = []
         self._sm_data_extra: list = []
 
-    def _auto_detect_stage_manager(self) -> None:
-        """Busca select.def y carga los datos en la pestana Stage Manager."""
-        from scanner_select import find_all_select_defs, parse_select_def_detailed
+    def _auto_detect_stage_manager(self, force: bool = False) -> None:
+        """Busca select.def y carga los datos en la pestana Stage Manager.
+        force=True (boton Auto) vuelve a buscar aunque ya haya una ruta."""
+        from scanner_select import parse_select_def_detailed
         t = I18n.instance()
         if not self.mugen_root:
             self.var_sm_path.set("")
@@ -8265,8 +8316,8 @@ class App:
             return
         
         # Avoid reusing old paths from other projects if present
-        current = self.var_sm_path.get()
-        if not current and hasattr(self, "var_select_path"):
+        current = "" if force else self.var_sm_path.get()
+        if not force and not current and hasattr(self, "var_select_path"):
             vsp = self.var_select_path.get()
             if vsp and Path(vsp).is_file():
                 try:
@@ -8296,8 +8347,8 @@ class App:
             except (ValueError, OSError):
                 self.var_sm_path.set("")
                 
-        all_defs = find_all_select_defs(self.mugen_root)
-        if not all_defs:
+        chosen = self._choose_select_def(force)
+        if chosen is None:
             self.var_sm_path.set("")
             self._sm_data_char = []
             self._sm_data_extra = []
@@ -8305,39 +8356,10 @@ class App:
             self._sm_rebuild_extras()
             self.lbl_sm_status.configure(text=t.t("stage_status_no_file"), foreground="orange")
             return
-
-        if len(all_defs) == 1:
-            chosen = all_defs[0]
-        else:
-            # Dialogo para elegir
-            dlg = tk.Toplevel(self.root)
-            dlg.title(t.t("stage_choose_select"))
-            dlg.transient(self.root)
-            dlg.resizable(False, False)
-            ttk.Label(dlg, text=t.t("stage_choose_select_msg"),
-                      padding=10).pack()
-            var_choice = tk.StringVar()
-            combo = ttk.Combobox(dlg, textvariable=var_choice,
-                                 values=[str(p) for p in all_defs],
-                                 state="readonly", width=60)
-            combo.pack(padx=10, pady=(0, 10))
-            combo.current(0)
-            result: dict = {"ok": False}
-            def _ok():
-                result["ok"] = True
-                dlg.destroy()
-            ttk.Button(dlg, text=t.t("ok"), command=_ok).pack(pady=(0, 10))
-            dlg.bind("<Return>", lambda e: _ok())
-            dlg.update_idletasks()
-            pw, ph = self.root.winfo_width(), self.root.winfo_height()
-            px, py = self.root.winfo_rootx(), self.root.winfo_rooty()
-            dw, dh = dlg.winfo_width(), dlg.winfo_height()
-            dlg.geometry(f"+{px + (pw - dw)//2}+{py + (ph - dh)//2}")
-            dlg.grab_set()
-            self.root.wait_window(dlg)
-            if not result["ok"]:
-                return
-            chosen = Path(var_choice.get())
+        if force:  # la lista de stages usa el mismo select.def
+            self.select_data = parse_select_def(chosen)
+            self.var_select_path.set(str(chosen))
+            self._refresh_select_status_label()
 
         self.var_sm_path.set(str(chosen))
         self._sm_data_char, self._sm_data_extra = parse_select_def_detailed(chosen)
@@ -8923,7 +8945,7 @@ class App:
         ttk.Entry(top, textvariable=self.var_cm_path,
                   state="readonly").grid(row=0, column=0, sticky="ew", padx=5, pady=5)
         btn_auto = ttk.Button(top, text=t.t("auto"),
-                              command=self._load_character_manager)
+                              command=self._auto_detect_character_manager)
         btn_auto.grid(row=0, column=1, padx=5, pady=5)
         self._i18n(btn_auto, "auto")
 
@@ -9110,6 +9132,11 @@ class App:
         self._cm_id_tip: tk.Toplevel | None = None
         self._cm_id_tip_timer: str | None = None
 
+    def _auto_detect_character_manager(self) -> None:
+        """Boton Auto: vuelve a elegir select.def (lo comparte Stage Manager)."""
+        self._auto_detect_stage_manager(force=True)
+        self._load_character_manager()
+
     def _load_character_manager(self) -> None:
         """Carga datos de select.def en Character Manager."""
         t = I18n.instance()
@@ -9122,10 +9149,9 @@ class App:
                 path_str = ""
 
         if not path_str and self.mugen_root:
-            from scanner_select import find_all_select_defs
-            all_defs = find_all_select_defs(self.mugen_root)
-            if all_defs:
-                path_str = str(all_defs[0])
+            chosen = self._choose_select_def()
+            if chosen is not None:
+                path_str = str(chosen)
         if not path_str:
             self.var_cm_path.set("")
             self.lbl_cm_status.configure(text=t.t("stage_status_no_file"), foreground="orange")
@@ -10212,6 +10238,15 @@ class App:
         self._cs_undo_btn.grid(row=0, column=4, padx=(10, 0))
         self._i18n(self._cs_undo_btn, "char_select_undo")
 
+        self.var_cs_photos = tk.BooleanVar(value=getattr(self.session, "cs_photos", True))
+        chk_photos = ttk.Checkbutton(top, variable=self.var_cs_photos, command=self._cs_draw)
+        self._i18n(chk_photos, "char_select_photos")
+        chk_photos.grid(row=0, column=5, padx=(10, 0))
+        # (raiz, personaje, ruta, sprite) -> foto PIL o None si no tiene
+        self._cs_portraits: dict[tuple, Image.Image | None] = {}
+        self._cs_portrait_tk: dict[tuple, ImageTk.PhotoImage] = {}
+        self._cs_portrait_busy = False
+
         # Canvas con scrollbars
         canvas_frame = ttk.Frame(parent)
         canvas_frame.grid(row=1, column=0, sticky="nsew", padx=5, pady=5)
@@ -10239,6 +10274,7 @@ class App:
         self._cs_hovered_item: int | None = None
         self._cs_cell_tip_timer: str | None = None
         self._cs_cell_tip_window: tk.Toplevel | None = None
+        self._cs_name_font = tkfont.Font(family="Segoe UI", size=8, weight="bold")
         self._cs_arrow_pil = _load_arrow_imgs()
         self._cs_arrow_imgs = _arrow_imgs_to_tk(self._cs_arrow_pil)
         self._cs_drag_src: tuple[int, int] | None = None
@@ -10308,45 +10344,45 @@ class App:
             if len(parts) == 3:
                 self._cs_drag_src = (int(parts[1]), int(parts[2]))
 
+    def _cs_cell_at(self, event) -> tuple[int, int] | None:
+        """Celda (fila, columna) bajo el raton, sin depender de lo dibujado encima."""
+        sx, sy = self._cs_sp_used
+        x = self._cs_canvas.canvasx(event.x) - self._cs_cell_margin
+        y = self._cs_canvas.canvasy(event.y) - self._cs_cell_margin
+        col, row = int(x // (self._cs_cell_w + sx)), int(y // (self._cs_cell_h + sy))
+        return (row, col) if 0 <= row < self._cs_rows and 0 <= col < self._cs_cols else None
+
     def _cs_on_cell_drag(self, event) -> None:
         """Resalta celda origen (verde) y destino (azul) durante el arrastre."""
         if self._cs_drag_src is None:
             return
-        tags = self._cs_canvas.gettags("current")
-        cell_tag = None
-        for t in tags:
-            if t.startswith("cell_"):
-                cell_tag = t
-                break
-        if not cell_tag:
+        cell = self._cs_cell_at(event)
+        if cell is None:
             self._cs_clear_drag_highlight()
             return
-        parts = cell_tag.split("_")
-        if len(parts) != 3:
-            return
-        dr, dc = int(parts[1]), int(parts[2])
+        dr, dc = cell
         self._cs_clear_drag_highlight()
         margin = getattr(self, "_cs_cell_margin", 6)
         sx, sy = getattr(self, "_cs_sp_used", (2, 2))
         cw = getattr(self, "_cs_cell_w", 60)
         ch = getattr(self, "_cs_cell_h", 50)
 
-        # Source cell: green border + light green fill
+        # Source cell: green border
         sr, sc = self._cs_drag_src
         src_x1 = margin + sc * (cw + sx)
         src_y1 = margin + sr * (ch + sy)
         self._cs_canvas.create_rectangle(
             src_x1, src_y1, src_x1 + cw, src_y1 + ch,
-            fill="#ccffcc", outline="#00cc00", width=3, tags="drag_hl")
+            outline="#00cc00", width=3, tags="drag_hl")
 
-        # Destination cell: blue border + light blue fill
+        # Destination cell: blue border
         x1 = margin + dc * (cw + sx)
         y1 = margin + dr * (ch + sy)
         x2 = x1 + cw
         y2 = y1 + ch
         self._cs_canvas.create_rectangle(
             x1, y1, x2, y2,
-            fill="#cce0ff", outline="#0066ff", width=3, tags="drag_hl")
+            outline="#0066ff", width=3, tags="drag_hl")
 
     def _cs_clear_drag_highlight(self) -> None:
         """Elimina el resalte de arrastre."""
@@ -10361,19 +10397,10 @@ class App:
         self._cs_drag_src = None
         self._cs_clear_drag_highlight()
 
-        # Find target cell
-        tags = self._cs_canvas.gettags("current")
-        cell_tag = None
-        for t in tags:
-            if t.startswith("cell_"):
-                cell_tag = t
-                break
-        if not cell_tag:
+        cell = self._cs_cell_at(event)
+        if cell is None:
             return
-        parts = cell_tag.split("_")
-        if len(parts) != 3:
-            return
-        dr, dc = int(parts[1]), int(parts[2])
+        dr, dc = cell
         if dr == src_r and dc == src_c:
             return  # Same cell
 
@@ -10602,7 +10629,12 @@ class App:
         x = event.x_root + 12
         y = event.y_root + 8
         tip.wm_geometry(f"+{x}+{y}")
-        ttk.Label(tip, text=f"Row {r}, Col {c}",
+        text = f"Row {r}, Col {c}"
+        cid = r * self._cs_cols + c
+        if self.var_cs_photos.get() and cid < len(self._cs_chars):
+            # Con fotos el nombre puede ir recortado y las variaciones no caben
+            text = "\n".join([text, self._cs_chars[cid].name, *self._cs_var_map.get((r, c), [])[1:]])
+        ttk.Label(tip, text=text,
                   background="#ffffcc", foreground="#333",
                   relief="solid", borderwidth=1,
                   padding=(4, 2), font=("", 8)).pack()
@@ -10616,6 +10648,72 @@ class App:
             except tk.TclError:
                 pass
             self._cs_cell_tip_window = None
+
+    def _cs_portrait_key(self, entry) -> tuple:
+        return (str(self.mugen_root), entry.name, entry.path, getattr(self, "_cs_sprite", (9000, 0)))
+
+    def _cs_load_portraits(self, missing: list[tuple]) -> None:
+        """Lee las fotos en un hilo y va redibujando la grilla con las que llegan."""
+        if self._cs_portrait_busy or not missing:
+            return
+        self._cs_portrait_busy = True
+        done: list[tuple] = []
+
+        def work() -> None:
+            for key in missing:
+                img = None
+                try:
+                    img = load_portrait(Path(key[0]), *key[1:])
+                except Exception:  # un fichero roto no debe parar el resto
+                    pass
+                done.append((key, img))
+
+        def poll(taken: int = 0) -> None:
+            alive = thread.is_alive()
+            ready = len(done)
+            self._cs_portraits.update(done[taken:ready])
+            if not alive and ready == len(done):
+                self._cs_portrait_busy = False
+                self._cs_draw()  # si entretanto cambio el juego, pide las que falten
+                return
+            if ready > taken:
+                self._cs_draw()
+            self.root.after(150, poll, ready)
+
+        thread = threading.Thread(target=work, daemon=True)
+        thread.start()
+        self.root.after(80, poll)
+
+    def _cs_draw_photo(self, entry, img: Image.Image, box: tuple, tag: str,
+                       real_id: int, is_variation: bool, n_vars: int) -> None:
+        """Celda con foto: imagen completa y el nombre en una franja abajo."""
+        x1, y1, x2, y2 = box
+        w, h = x2 - x1 - 2, y2 - y1 - 2
+        scale = min(w / img.width, h / img.height)
+        size = (max(1, int(img.width * scale)), max(1, int(img.height * scale)))
+        key = (*self._cs_portrait_key(entry), size)
+        photo = self._cs_portrait_tk.get(key)
+        if photo is None:
+            photo = ImageTk.PhotoImage(img.resize(size, Image.Resampling.LANCZOS))
+        self._cs_photo_used[key] = photo
+        cv = self._cs_canvas
+        cv.create_image((x1 + x2) // 2, (y1 + y2) // 2, image=photo, tags=tag)
+        cv.create_rectangle(x1 + 1, y2 - 14, x2 - 1, y2 - 1, fill="white", outline="", tags=tag)
+        cv.create_text((x1 + x2) // 2, y2 - 8, text=self._cs_fit_text(entry.name, w - 2), tags=tag,
+                       fill="gray" if is_variation else "black", font=self._cs_name_font)
+        cv.create_text(x1 + 2, y1 + 1, anchor="nw", text=str(real_id), fill="#888", font=("", 7), tags=tag)
+        if n_vars:
+            cv.create_text(x1 + 2, y2 - 15, anchor="sw", text=f"+{n_vars}", fill="red",
+                           font=("", 8, "bold"), tags=tag)
+
+    def _cs_fit_text(self, text: str, width: int) -> str:
+        """Recorta el texto con puntos suspensivos para que quepa en la celda."""
+        font = self._cs_name_font
+        if font.measure(text) <= width:
+            return text
+        while text and font.measure(text + "\u2026") > width:
+            text = text[:-1]
+        return text + "\u2026"
 
     def _cs_draw(self) -> None:
         """Dibuja la grilla ajustada al tamano actual del canvas."""
@@ -10640,6 +10738,9 @@ class App:
         self._cs_cell_margin = margin
         self._cs_sp_used = (sx, sy)
 
+        show_photos = self.var_cs_photos.get()
+        missing: list[tuple] = []
+        self._cs_photo_used: dict[tuple, ImageTk.PhotoImage] = {}
         self._cs_canvas.delete("all")
         for r in range(rows):
             for c in range(cols):
@@ -10658,8 +10759,23 @@ class App:
                     x1, y1, x2, y2, fill=fill, outline="#888", width=1,
                     tags=f"cell_{r}_{c}")
 
+                portrait = None
+                if show_photos and cname and self.mugen_root:
+                    pkey = self._cs_portrait_key(chars[cid])
+                    if pkey in self._cs_portraits:
+                        portrait = self._cs_portraits[pkey]
+                    else:
+                        missing.append(pkey)
+
                 if is_valid_slot:
-                    if is_empty_slot and chars[cid].name.lower() == "randomselect":
+                    if portrait is not None:
+                        real_id = sum(1 for prior in chars[:cid]
+                                      if not getattr(prior, 'is_empty', False))
+                        self._cs_draw_photo(
+                            chars[cid], portrait, (x1, y1, x2, y2), f"cell_{r}_{c}", real_id,
+                            real_id in getattr(self, "_cs_var_ref_ids", set()),
+                            max(0, len(var_map.get((r, c), [])) - 1))
+                    elif is_empty_slot and chars[cid].name.lower() == "randomselect":
                         # randomselect slot: white background, "Random" text in green
                         self._cs_canvas.create_text(
                             (x1 + x2) // 2, y1 + 14,
@@ -10708,9 +10824,11 @@ class App:
                     cx = (x1 + x2) // 2
                     cy = (y1 + y2) // 2
                     imgs = self._cs_arrow_imgs
+                    # Con foto, las flechas van a los lados para no taparla
+                    ax, down_y = (x2 - 10, y2 - 23) if portrait is not None else (cx, y2 - 10)
                     for direc, can, posx, posy, key in [
-                        ("up",    r > 0,          cx, y1 + 10, "up"),
-                        ("down",  r < rows - 1,   cx, y2 - 10, "down"),
+                        ("up",    r > 0,          ax, y1 + 10, "up"),
+                        ("down",  r < rows - 1,   ax, down_y, "down"),
                         ("left",  c > 0,          x1 + 10, cy, "left"),
                         ("right", c < cols - 1,   x2 - 10, cy, "right"),
                     ]:
@@ -10720,7 +10838,8 @@ class App:
                             tag = f"swap_{r}_{c}_{direc}"
                             self._cs_canvas.create_image(
                                 posx, posy, image=img, tags=tag)
-
+        self._cs_portrait_tk = self._cs_photo_used  # solo las del tamano actual
+        self._cs_load_portraits(missing)
 
     def _refresh_char_select(self) -> None:
         """Carga los datos y dibuja la grilla."""
@@ -10737,6 +10856,7 @@ class App:
                 info = {"rows": 2, "columns": 8, "pos": (0, 0),
                         "cell_size": (100, 80), "cell_spacing": (2, 2)}
 
+            self._cs_sprite = portrait_sprite(sys_path)
             self._cs_rows = info["rows"]
             self._cs_cols = info["columns"]
             self._cs_spacing = info["cell_spacing"]
@@ -10787,6 +10907,8 @@ class App:
         self._load_character_manager()
         self._cm_load_variations()
         self._cm_load_animated()
+        # Reintentar los que no tenian foto, por si se han anadido sus ficheros
+        self._cs_portraits = {k: v for k, v in self._cs_portraits.items() if v is not None}
         self._refresh_char_select()
 
 

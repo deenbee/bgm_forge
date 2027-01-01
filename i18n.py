@@ -10,6 +10,7 @@ from typing import Callable
 
 TRANSLATIONS: dict[str, dict[str, str]] = {
     "es": {
+        "char_select_photos": "Mostrar fotos",
         "file_status_missing": "{}: no encontrado",
         "belongs_to": "Pertenece a: {}",
         "lc_warning": "Aviso: localcoord {} != {}",
@@ -495,6 +496,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "unsaved_changes_msg": "Hay cambios sin guardar en Mugen-Hook.\nGuardar antes de cerrar?",
     },
     "en": {
+        "char_select_photos": "Show photos",
         "file_status_missing": "{}: not found",
         "belongs_to": "Belongs to: {}",
         "lc_warning": "Warning: localcoord {} != {}",
@@ -980,6 +982,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "unsaved_changes_msg": "There are unsaved changes in Mugen-Hook.\nSave before closing?",
     },
     "pt": {
+        "char_select_photos": "Mostrar fotos",
         "file_status_missing": "{}: nao encontrado",
         "belongs_to": "Pertence a: {}",
         "lc_warning": "Aviso: localcoord {} != {}",
@@ -1465,6 +1468,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "unsaved_changes_msg": "Ha alteracoes nao salvas no Mugen-Hook.\nSalvar antes de fechar?",
     },
     "ru": {
+        "char_select_photos": "Показывать фото",
         "file_status_missing": "{}: ne najden",
         "belongs_to": "Prinadlezhit: {}",
         "lc_warning": "Vnimanie: localcoord {} != {}",
